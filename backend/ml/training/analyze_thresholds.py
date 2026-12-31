@@ -80,7 +80,7 @@ def main():
 
     for threshold in thresholds:
         predictions = [
-            "spam" if probability >= threshold else "ham"
+            "spam" if probability > threshold else "ham"
             for probability in spam_probabilities
         ]
 

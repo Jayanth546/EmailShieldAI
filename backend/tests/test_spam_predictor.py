@@ -70,3 +70,35 @@ def test_non_string_email_raises_type_error():
 
     with pytest.raises(TypeError):
         predictor.predict(None)
+
+
+def test_spam_predictor_threshold_boundary():
+    predictor = SpamPredictor(threshold=0.50)
+
+    class MockModel:
+        classes_ = ["ham", "spam"]
+
+        def __init__(self, spam_probability):
+            self.spam_probability = spam_probability
+
+        def predict_proba(self, texts):
+            return [[
+                1.0 - self.spam_probability,
+                self.spam_probability
+            ]]
+
+    test_cases = [
+        (0.4999, "ham"),
+        (0.5000, "ham"),
+        (0.5001, "spam"),
+    ]
+
+    for probability, expected_label in test_cases:
+        predictor.model = MockModel(probability)
+
+        result = predictor.predict("Test email message")
+
+        assert result["label"] == expected_label, (
+            f"Probability {probability}: expected {expected_label}, "
+            f"got {result['label']}"
+        )

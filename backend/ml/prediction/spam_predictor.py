@@ -84,7 +84,7 @@ class SpamPredictor:
 
         label = (
             "spam"
-            if spam_probability >= self.threshold
+            if spam_probability > self.threshold
             else "ham"
         )
 
