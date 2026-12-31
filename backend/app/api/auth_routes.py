@@ -1,3 +1,4 @@
+
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -31,7 +32,6 @@ gmail_oauth = GmailOAuthService()
 
 @router.post("/register")
 def register_user(user: UserRegister):
-    # Check username
     existing_username = db.get_user_by_username(user.username)
 
     if existing_username:
@@ -40,7 +40,6 @@ def register_user(user: UserRegister):
             detail="Username already registered",
         )
 
-    # Check email
     existing_email = db.get_user_by_email(user.email)
 
     if existing_email:
@@ -49,10 +48,8 @@ def register_user(user: UserRegister):
             detail="Email already registered",
         )
 
-    # Hash password
     hashed_password = hash_password(user.password)
 
-    # Save user
     new_user = db.create_user(
         username=user.username,
         email=user.email,
@@ -76,14 +73,7 @@ def register_user(user: UserRegister):
 @router.post("/login", response_model=Token)
 async def login_user(request: Request):
     """
-    Login endpoint.
-
-    Supports both:
-    - JSON: {"username": "...", "password": "..."}
-    - Form: username=...&password=...
-
-    This keeps backward compatibility with the existing API
-    while allowing OAuth2-style form login tests.
+    Supports JSON and OAuth2 form login.
     """
 
     content_type = request.headers.get(
@@ -91,19 +81,11 @@ async def login_user(request: Request):
         "",
     ).lower()
 
-    # --------------------------------------------------------
-    # Form login
-    # --------------------------------------------------------
-
     if "application/x-www-form-urlencoded" in content_type:
         form = await request.form()
 
         username = form.get("username")
         password = form.get("password")
-
-    # --------------------------------------------------------
-    # JSON login
-    # --------------------------------------------------------
 
     elif "application/json" in content_type:
         try:
@@ -133,10 +115,6 @@ async def login_user(request: Request):
             detail="Unsupported content type",
         )
 
-    # --------------------------------------------------------
-    # Validate credentials
-    # --------------------------------------------------------
-
     if (
         not isinstance(username, str)
         or not isinstance(password, str)
@@ -146,25 +124,12 @@ async def login_user(request: Request):
             detail="Username and password are required",
         )
 
-    # --------------------------------------------------------
-    # Brute-force protection
-    # --------------------------------------------------------
-
     if LoginBruteForceMiddleware.is_blocked(username):
         raise HTTPException(
             status_code=429,
-            detail=(
-                "Too many failed login attempts. "
-                "Please try again later."
-            ),
-            headers={
-                "Retry-After": "60",
-            },
+            detail="Too many failed login attempts. Please try again later.",
+            headers={"Retry-After": "60"},
         )
-
-    # --------------------------------------------------------
-    # Find user
-    # --------------------------------------------------------
 
     existing_user = db.get_user_by_login(username)
 
@@ -175,10 +140,6 @@ async def login_user(request: Request):
             status_code=401,
             detail="Invalid username or password",
         )
-
-    # --------------------------------------------------------
-    # Verify password
-    # --------------------------------------------------------
 
     password_valid = verify_password(
         password,
@@ -192,10 +153,6 @@ async def login_user(request: Request):
             status_code=401,
             detail="Invalid username or password",
         )
-
-    # --------------------------------------------------------
-    # Successful login
-    # --------------------------------------------------------
 
     LoginBruteForceMiddleware.clear_failures(username)
 
@@ -213,7 +170,7 @@ async def login_user(request: Request):
 
 
 # ============================================================
-# GMAIL OAUTH
+# GOOGLE GMAIL OAUTH LOGIN
 # ============================================================
 
 @router.get("/google/login")
@@ -221,20 +178,24 @@ def google_login(
     current_user=Depends(get_current_user),
 ):
     """
-    Generate the Google OAuth authorization URL.
+    Generate a secure Google OAuth authorization URL.
 
-    The EmailShield AI user must already be authenticated.
-    Swagger UI receives the URL as JSON instead of following
-    a cross-origin redirect itself.
+    Only an authenticated EmailShieldAI user can initiate
+    Gmail authorization.
     """
 
-    state = str(current_user.id)
-
-    authorization_url, _ = (
-        gmail_oauth.create_authorization_url(
-            state=state,
+    try:
+        authorization_url, _ = (
+            gmail_oauth.create_authorization_url(
+                user_id=current_user.id,
+            )
         )
-    )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to start Google OAuth",
+        ) from exc
 
     return {
         "message": "Google OAuth authorization URL generated",
@@ -242,34 +203,46 @@ def google_login(
     }
 
 
+# ============================================================
+# GOOGLE GMAIL OAUTH CALLBACK
+# ============================================================
+
 @router.get("/google/callback")
 def google_callback(
     code: str,
     state: str,
 ):
     """
-    Google OAuth callback.
+    Complete Google OAuth using a validated, one-time state.
 
-    Exchanges the authorization code for Gmail credentials,
-    retrieves the Gmail address, and stores the connected
-    account in the email_accounts table.
+    The EmailShieldAI user ID is retrieved from the server-side
+    OAuth flow record, never trusted from the callback input.
     """
 
     # --------------------------------------------------------
-    # Validate OAuth state
+    # Validate and consume OAuth state
     # --------------------------------------------------------
 
     try:
-        user_id = int(state)
+        credentials, user_id = gmail_oauth.exchange_code(
+            code=code,
+            state=state,
+        )
 
-    except (TypeError, ValueError) as exc:
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
-            detail="Invalid OAuth state",
+            detail="Invalid or expired Google OAuth state",
+        ) from exc
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Failed to complete Google OAuth",
         ) from exc
 
     # --------------------------------------------------------
-    # Find EmailShield user
+    # Find associated EmailShieldAI user
     # --------------------------------------------------------
 
     user = db.get_user_by_id(user_id)
@@ -281,47 +254,49 @@ def google_callback(
         )
 
     # --------------------------------------------------------
-    # Exchange authorization code
-    # --------------------------------------------------------
-
-    try:
-        credentials = gmail_oauth.exchange_code(code=code, state=state)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Failed to complete Google OAuth"
-        ) from exc
-
-    # --------------------------------------------------------
     # Connect to Gmail API
     # --------------------------------------------------------
 
     try:
-        gmail_service = build("gmail", "v1", credentials=credentials)
-        profile = gmail_service.users().getProfile(userId="me").execute()
+        gmail_service = build(
+            "gmail",
+            "v1",
+            credentials=credentials,
+        )
+
+        profile = (
+            gmail_service.users()
+            .getProfile(userId="me")
+            .execute()
+        )
+
         email_address = profile["emailAddress"]
+
     except Exception as exc:
         raise HTTPException(
             status_code=400,
-            detail="Failed to access Gmail account"
+            detail="Failed to access Gmail account",
         ) from exc
 
     # --------------------------------------------------------
     # Save connected Gmail account
     # --------------------------------------------------------
 
-    db.create_email_account(
-        user_id=user.id,
-        provider="gmail",
-        email_address=email_address,
-        access_token=credentials.token,
-        refresh_token=credentials.refresh_token,
-        token_expires_at=(
-            credentials.expiry
-            if credentials.expiry
-            else None
-        ),
-    )
+    try:
+        db.create_email_account(
+            user_id=user.id,
+            provider="gmail",
+            email_address=email_address,
+            access_token=credentials.token,
+            refresh_token=credentials.refresh_token,
+            token_expires_at=credentials.expiry,
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save Gmail account",
+        ) from exc
 
     # --------------------------------------------------------
     # OAuth success

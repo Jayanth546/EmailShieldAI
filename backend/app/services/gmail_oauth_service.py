@@ -1,4 +1,7 @@
-import os
+
+import secrets
+import time
+from threading import Lock
 
 from google_auth_oauthlib.flow import Flow
 
@@ -11,6 +14,8 @@ from app.config import (
 
 
 class GmailOAuthService:
+    STATE_TTL_SECONDS = 600
+
     def __init__(self):
         self.client_config = {
             "web": {
@@ -22,12 +27,18 @@ class GmailOAuthService:
             }
         }
 
-    def create_authorization_url(self, state: str):
+        # state -> flow, user_id, creation time
+        self._flows = {}
+        self._lock = Lock()
+
+    def create_authorization_url(self, user_id: int):
         flow = Flow.from_client_config(
             self.client_config,
             scopes=GMAIL_SCOPES,
             redirect_uri=GOOGLE_REDIRECT_URI,
         )
+
+        state = secrets.token_urlsafe(32)
 
         authorization_url, returned_state = flow.authorization_url(
             state=state,
@@ -36,21 +47,40 @@ class GmailOAuthService:
             prompt="consent",
         )
 
-        # Store the PKCE verifier with the state.
-        # For local development, this is kept in memory.
-        self._flows = getattr(self, "_flows", {})
-        self._flows[returned_state] = flow
+        if returned_state != state:
+            raise ValueError("OAuth state mismatch")
 
-        return authorization_url, returned_state
+        now = time.monotonic()
+
+        with self._lock:
+            # Remove expired flows.
+            self._flows = {
+                key: value
+                for key, value in self._flows.items()
+                if now - value["created_at"] < self.STATE_TTL_SECONDS
+            }
+
+            self._flows[state] = {
+                "flow": flow,
+                "user_id": user_id,
+                "created_at": now,
+            }
+
+        return authorization_url, state
 
     def exchange_code(self, code: str, state: str):
-        self._flows = getattr(self, "_flows", {})
+        now = time.monotonic()
 
-        flow = self._flows.pop(state, None)
+        with self._lock:
+            stored = self._flows.pop(state, None)
 
-        if flow is None:
-            raise ValueError("OAuth flow expired or state not found")
+        if stored is None:
+            raise ValueError("Invalid, expired, or already-used OAuth state")
 
+        if now - stored["created_at"] >= self.STATE_TTL_SECONDS:
+            raise ValueError("OAuth state has expired")
+
+        flow = stored["flow"]
         flow.fetch_token(code=code)
 
-        return flow.credentials
+        return flow.credentials, stored["user_id"]
