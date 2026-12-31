@@ -11,7 +11,7 @@ from app.config import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 from app.database.db_service import DatabaseService
 
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
-
+MAX_URL_LENGTH = 2048
 
 class EmailHTMLExtractor(HTMLParser):
     """Extract readable text and HTTP(S) destinations from HTML email."""
@@ -26,7 +26,10 @@ class EmailHTMLExtractor(HTMLParser):
             attributes = dict(attrs)
             href = attributes.get("href", "")
 
-            if href.lower().startswith(("http://", "https://")):
+            if (
+                href.lower().startswith(("http://", "https://"))
+                and len(href) <= MAX_URL_LENGTH
+            ):
                 self.urls.append(href)
 
     def handle_data(self, data):
@@ -240,10 +243,13 @@ class GmailService:
             text,
         )
 
-        cleaned_urls = [
-            url.rstrip(".,;:!?)]}")
-            for url in urls
-        ]
+        cleaned_urls = []
+
+        for url in urls:
+            cleaned = url.rstrip(".,;:!?)]}")
+
+            if len(cleaned) <= MAX_URL_LENGTH:
+                cleaned_urls.append(cleaned)
 
         return list(dict.fromkeys(cleaned_urls))[:100]
 
