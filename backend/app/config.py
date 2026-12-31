@@ -6,6 +6,13 @@ from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 load_dotenv()
+def parse_csv_setting(name: str) -> list[str]:
+    """Read a comma-separated environment variable."""
+    return [
+        item.strip()
+        for item in os.getenv(name, "").split(",")
+        if item.strip()
+    ]
 
 # ============================================================
 # APPLICATION DIRECTORIES
@@ -26,6 +33,31 @@ REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 APP_NAME = os.getenv("APP_NAME", "EmailShield AI").strip()
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+
+# ============================================================
+# HOST AND CORS SECURITY
+# ============================================================
+
+ALLOWED_HOSTS_ENV = os.getenv("ALLOWED_HOSTS", "").strip()
+
+ALLOWED_HOSTS = parse_csv_setting("ALLOWED_HOSTS")
+
+if not ALLOWED_HOSTS and APP_ENV != "production":
+    ALLOWED_HOSTS = [
+        "localhost",
+        "127.0.0.1",
+        "testserver",
+    ]
+
+CORS_ALLOWED_ORIGINS = parse_csv_setting(
+    "CORS_ALLOWED_ORIGINS"
+)
+
+if not CORS_ALLOWED_ORIGINS and APP_ENV != "production":
+    CORS_ALLOWED_ORIGINS = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
 
 
 # ============================================================
@@ -87,6 +119,42 @@ def validate_settings() -> None:
         errors.append(
             "APP_ENV must be development, test, or production."
         )
+
+    # Host header validation
+    if APP_ENV == "production" and not ALLOWED_HOSTS_ENV:
+        errors.append(
+            "ALLOWED_HOSTS must be explicitly configured in production."
+        )
+
+    if not ALLOWED_HOSTS:
+        errors.append("At least one ALLOWED_HOSTS entry is required.")
+
+    for host in ALLOWED_HOSTS:
+        if (
+            host == "*"
+            or "://" in host
+            or any(char in host for char in "/?#@ ")
+        ):
+            errors.append(
+                f"Invalid ALLOWED_HOSTS entry: {host}"
+            )
+
+    # CORS origin validation
+    for origin in CORS_ALLOWED_ORIGINS:
+        parsed_origin = urlparse(origin)
+
+        if (
+            parsed_origin.scheme not in {"http", "https"}
+            or not parsed_origin.netloc
+            or parsed_origin.path not in {"", "/"}
+            or parsed_origin.query
+            or parsed_origin.fragment
+            or parsed_origin.username
+            or parsed_origin.password
+        ):
+            errors.append(
+                f"Invalid CORS_ALLOWED_ORIGINS entry: {origin}"
+            )
 
     # JWT secret
     placeholder_secrets = {
