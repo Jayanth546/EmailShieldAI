@@ -2,7 +2,6 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.config import FERNET_KEY
 
-
 ENCRYPTED_PREFIX = "enc:v1:"
 
 

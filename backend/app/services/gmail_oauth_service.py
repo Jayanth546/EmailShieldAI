@@ -6,10 +6,10 @@ from threading import Lock
 from google_auth_oauthlib.flow import Flow
 
 from app.config import (
+    GMAIL_SCOPES,
     GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET,
     GOOGLE_REDIRECT_URI,
-    GMAIL_SCOPES,
 )
 
 

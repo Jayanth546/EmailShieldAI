@@ -1,6 +1,8 @@
 import logging
-logger = logging.getLogger(__name__)
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+
+logger = logging.getLogger(__name__)
 
 from app.auth.dependencies import get_current_user
 from app.schemas.email_schema import EmailRequest

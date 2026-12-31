@@ -14,7 +14,7 @@ db = DatabaseService()
 
 @router.get("/reports")
 def get_reports(
-    current_user=Depends(get_current_user),  # noqa: B008
+    current_user=Depends(get_current_user),
 ):
     reports = db.get_reports(current_user.id)
 
@@ -34,7 +34,7 @@ def get_reports(
 @router.get("/reports/{report_id}")
 def get_report(
     report_id: int,
-    current_user=Depends(get_current_user),  # noqa: B008
+    current_user=Depends(get_current_user),
 ):
     report = db.get_report(report_id)
 
@@ -65,7 +65,7 @@ def get_report(
 @router.get("/reports/{report_id}/pdf")
 def download_report_pdf(
     report_id: int,
-    current_user=Depends(get_current_user),  # noqa: B008
+    current_user=Depends(get_current_user),
 ):
     report = db.get_report(report_id)
 
@@ -126,7 +126,7 @@ def download_report_pdf(
 @router.delete("/reports/{report_id}")
 def delete_report(
     report_id: int,
-    current_user=Depends(get_current_user),  # noqa: B008
+    current_user=Depends(get_current_user),
 ):
     report = db.get_report(report_id)
 

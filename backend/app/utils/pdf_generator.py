@@ -1,12 +1,12 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import (
-    getSampleStyleSheet,
     ParagraphStyle,
+    getSampleStyleSheet,
 )
 from reportlab.lib.units import mm
 from reportlab.platypus import (
@@ -170,7 +170,7 @@ class PDFGenerator:
         )
 
         generated_at = datetime.now(
-            timezone.utc
+            UTC
         ).strftime("%Y-%m-%d %H:%M:%S UTC")
 
         story.append(

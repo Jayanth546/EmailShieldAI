@@ -13,6 +13,7 @@ from app.database.db_service import DatabaseService
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 MAX_URL_LENGTH = 2048
 
+
 class EmailHTMLExtractor(HTMLParser):
     """Extract readable text and HTTP(S) destinations from HTML email."""
 
@@ -190,11 +191,8 @@ class GmailService:
         html_extractor = EmailHTMLExtractor()
 
         if html_content:
-            try:
-                html_extractor.feed(html_content)
-                html_extractor.close()
-            except Exception:
-                pass
+            html_extractor.feed(html_content)
+            html_extractor.close()
 
         html_text = html_extractor.get_text()
 
@@ -281,7 +279,7 @@ class GmailService:
         payload = message.get("payload", {})
         headers = payload.get("headers", [])
 
-        body, html_content, html_urls = (
+        body, _html_content, html_urls = (
             self._extract_payload_content(payload)
         )
 

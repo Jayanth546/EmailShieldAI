@@ -15,9 +15,6 @@ jobs:
     name: Test and Security Checks
     runs-on: ubuntu-latest
 
-    env:
-      JWT_SECRET_KEY: ci-test-secret-do-not-use-in-production
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -33,6 +30,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest ruff
+
+      - name: Generate ephemeral CI JWT secret
+        run: |
+          echo "JWT_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')" >> "$GITHUB_ENV"
+
+      - name: Generate temporary Fernet key
+        run: |
+          python -c "from cryptography.fernet import Fernet; print('FERNET_KEY=' + Fernet.generate_key().decode())" >> "$GITHUB_ENV"
 
       - name: Python compile check
         working-directory: backend

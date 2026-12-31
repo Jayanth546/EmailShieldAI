@@ -15,7 +15,7 @@ service = EmailAnalysisService()
 )
 def analyze_email(
     request: EmailRequest,
-    current_user=Depends(get_current_user),  # noqa: B008
+    current_user=Depends(get_current_user),
 ):
     parsed_email = {
         "from": request.from_,

@@ -16,7 +16,6 @@ from app.middleware.security import LoginBruteForceMiddleware
 from app.schemas.user_schema import Token, UserLogin, UserRegister
 from app.services.gmail_oauth_service import GmailOAuthService
 
-
 router = APIRouter(
     prefix="/auth",
     tags=["Authentication"],
