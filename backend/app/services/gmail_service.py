@@ -79,6 +79,16 @@ class GmailService:
         if credentials.expired and credentials.refresh_token:
             credentials.refresh(Request())
 
+            # Persist refreshed credentials using encrypted database storage.
+            self.db.create_email_account(
+                user_id=user_id,
+                provider=account.provider,
+                email_address=account.email_address,
+                access_token=credentials.token,
+                refresh_token=credentials.refresh_token,
+                token_expires_at=credentials.expiry,
+            )
+
         return build(
             "gmail",
             "v1",

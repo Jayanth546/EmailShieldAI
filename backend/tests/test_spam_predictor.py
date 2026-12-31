@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import pytest
 
 from ml.prediction.spam_predictor import SpamPredictor
@@ -76,7 +78,7 @@ def test_spam_predictor_threshold_boundary():
     predictor = SpamPredictor(threshold=0.50)
 
     class MockModel:
-        classes_ = ["ham", "spam"]
+        classes_: ClassVar[list[str]] = ["ham", "spam"]
 
         def __init__(self, spam_probability):
             self.spam_probability = spam_probability

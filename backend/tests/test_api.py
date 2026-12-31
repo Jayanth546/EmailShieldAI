@@ -4,7 +4,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-
 client = TestClient(app)
 
 
@@ -146,7 +145,7 @@ def test_duplicate_email_rejected():
 # ============================================================
 
 def test_login_success():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     assert token
     assert isinstance(token, str)
@@ -243,7 +242,7 @@ def test_report_requires_authentication():
 # ============================================================
 
 def test_analyze_phishing_email():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     response = client.post(
         "/analyze",
@@ -272,7 +271,7 @@ def test_analyze_phishing_email():
 # ============================================================
 
 def test_get_reports():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     analysis_response = client.post(
         "/analyze",
@@ -309,7 +308,7 @@ def test_get_reports():
 
 
 def test_get_report():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     analysis_response = client.post(
         "/analyze",
@@ -342,7 +341,7 @@ def test_get_report():
 
 
 def test_get_nonexistent_report():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     response = client.get(
         "/reports/999999999",
@@ -356,7 +355,7 @@ def test_get_nonexistent_report():
 
 
 def test_invalid_report_id():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     response = client.get(
         "/reports/REPORT_ID",
@@ -374,7 +373,7 @@ def test_invalid_report_id():
 
 def test_user_cannot_access_another_users_report():
     # User A creates a report
-    user_a, token_a = register_and_login()
+    _user_a, token_a = register_and_login()
 
     analysis_response = client.post(
         "/analyze",
@@ -389,7 +388,7 @@ def test_user_cannot_access_another_users_report():
     report_id = analysis_response.json()["report_id"]
 
     # User B creates a separate account
-    user_b, token_b = register_and_login()
+    _user_b, token_b = register_and_login()
 
     # User B attempts to access User A's report
     response = client.get(
@@ -418,7 +417,7 @@ def test_pdf_requires_authentication():
 
 def test_user_cannot_download_another_users_pdf():
     # User A creates report
-    user_a, token_a = register_and_login()
+    _user_a, token_a = register_and_login()
 
     analysis_response = client.post(
         "/analyze",
@@ -433,7 +432,7 @@ def test_user_cannot_download_another_users_pdf():
     report_id = analysis_response.json()["report_id"]
 
     # User B logs in
-    user_b, token_b = register_and_login()
+    _user_b, token_b = register_and_login()
 
     # User B attempts to download User A's PDF
     response = client.get(
@@ -472,7 +471,7 @@ def test_empty_bearer_token():
     assert response.status_code == 401
 
 def test_analyze_rejects_unknown_fields():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["unexpected_field"] = "malicious"
@@ -489,7 +488,7 @@ def test_analyze_rejects_unknown_fields():
 
 
 def test_analyze_rejects_oversized_body():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["body"] = "A" * 100001
@@ -506,7 +505,7 @@ def test_analyze_rejects_oversized_body():
 
 
 def test_analyze_rejects_oversized_url():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["urls"] = ["http://example.com/" + ("A" * 2048)]
@@ -523,7 +522,7 @@ def test_analyze_rejects_oversized_url():
 
 
 def test_analyze_rejects_newline_in_email_header():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["from"] = "attacker@example.com\r\nX-Injected: true"
@@ -540,7 +539,7 @@ def test_analyze_rejects_newline_in_email_header():
 
 
 def test_analyze_rejects_invalid_attachment_filename():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["attachments"] = ["invoice\x00.exe"]
@@ -555,42 +554,12 @@ def test_analyze_rejects_invalid_attachment_filename():
 
     assert response.status_code == 422
 
-def test_analyze_rejects_unknown_fields():
-    user, token = register_and_login()
-
-    email = phishing_email()
-    email["unexpected_field"] = "malicious"
-
-    response = client.post(
-        "/analyze",
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
-        json=email,
-    )
-
-    assert response.status_code == 422
 
 
-def test_analyze_rejects_oversized_body():
-    user, token = register_and_login()
-
-    email = phishing_email()
-    email["body"] = "A" * 100_001
-
-    response = client.post(
-        "/analyze",
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
-        json=email,
-    )
-
-    assert response.status_code == 422
 
 
 def test_analyze_rejects_too_many_urls():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["urls"] = [
@@ -610,7 +579,7 @@ def test_analyze_rejects_too_many_urls():
 
 
 def test_analyze_rejects_too_many_attachments():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     email = phishing_email()
     email["attachments"] = [
@@ -630,7 +599,7 @@ def test_analyze_rejects_too_many_attachments():
 
 
 def test_analyze_accepts_valid_email_after_hardening():
-    user, token = register_and_login()
+    _user, token = register_and_login()
 
     response = client.post(
         "/analyze",

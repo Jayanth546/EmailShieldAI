@@ -1,5 +1,6 @@
 import time
 from collections import defaultdict, deque
+from threading import Lock
 from typing import ClassVar
 
 from fastapi import Request
@@ -134,61 +135,63 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # Login brute-force protection
 # ============================================================
 
+
 class LoginBruteForceMiddleware(BaseHTTPMiddleware):
-    """
-    Protect /auth/login against repeated failed login attempts.
+    """Track failed login attempts by client IP."""
 
-    Rules:
-    - First 5 failed attempts: normal 401 response.
-    - 6th attempt within the window: 429 response.
-    - Successful login clears the failure counter.
-    - Failed attempts are tracked per client IP.
-    """
-
-    failed_attempts: ClassVar[defaultdict] = defaultdict(deque)
-
-    def __init__(self, app):
-        super().__init__(app)
+    failed_attempts: ClassVar[dict] = {}
+    _lock = Lock()
+    MAX_TRACKED_IPS = 10000
 
     @classmethod
     def _cleanup(cls, client_ip: str) -> deque:
-        """Remove expired failed-login attempts."""
         now = time.monotonic()
         window_start = now - LOGIN_FAILURE_WINDOW
 
-        attempts = cls.failed_attempts[client_ip]
+        attempts = cls.failed_attempts.get(client_ip, deque())
 
         while attempts and attempts[0] < window_start:
             attempts.popleft()
+
+        if attempts:
+            cls.failed_attempts[client_ip] = attempts
+        else:
+            cls.failed_attempts.pop(client_ip, None)
 
         return attempts
 
     @classmethod
     def is_blocked(cls, client_ip: str) -> bool:
-        """Return True when the IP has exceeded the failure limit."""
-        attempts = cls._cleanup(client_ip)
-
-        return len(attempts) >= LOGIN_FAILURE_LIMIT
+        with cls._lock:
+            attempts = cls._cleanup(client_ip)
+            return len(attempts) >= LOGIN_FAILURE_LIMIT
 
     @classmethod
     def record_failure(cls, client_ip: str) -> None:
-        """Record one failed login attempt."""
-        attempts = cls._cleanup(client_ip)
-        attempts.append(time.monotonic())
+        with cls._lock:
+            attempts = cls._cleanup(client_ip)
+
+            if not attempts and len(cls.failed_attempts) >= cls.MAX_TRACKED_IPS:
+                oldest_ip = min(
+                    cls.failed_attempts,
+                    key=lambda ip: cls.failed_attempts[ip][0],
+                )
+                cls.failed_attempts.pop(oldest_ip, None)
+
+            attempts.append(time.monotonic())
+            cls.failed_attempts[client_ip] = attempts
 
     @classmethod
     def clear_failures(cls, client_ip: str) -> None:
-        """Clear failed-login attempts after successful login."""
-        cls.failed_attempts.pop(client_ip, None)
+        with cls._lock:
+            cls.failed_attempts.pop(client_ip, None)
 
     async def dispatch(self, request: Request, call_next):
-        # Only protect the login endpoint.
         if request.url.path != "/auth/login":
             return await call_next(request)
 
         client_ip = request.client.host if request.client else "unknown"
 
-        # Check whether this IP is already blocked.
         if self.is_blocked(client_ip):
             return JSONResponse(
                 status_code=429,
@@ -198,11 +201,7 @@ class LoginBruteForceMiddleware(BaseHTTPMiddleware):
                         "Please try again later."
                     )
                 },
-                headers={
-                    "Retry-After": str(LOGIN_FAILURE_WINDOW),
-                },
+                headers={"Retry-After": str(LOGIN_FAILURE_WINDOW)},
             )
 
-        response = await call_next(request)
-
-        return response
+        return await call_next(request)

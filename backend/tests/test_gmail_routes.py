@@ -4,12 +4,12 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.main import app
-from app.auth.dependencies import get_current_user
 from app.api.gmail_routes import (
-    gmail_service,
     analysis_service,
+    gmail_service,
 )
+from app.auth.dependencies import get_current_user
+from app.main import app
 
 client = TestClient(app)
 

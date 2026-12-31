@@ -3,8 +3,8 @@ from cryptography.fernet import Fernet
 
 from app.security.token_encryption import (
     ENCRYPTED_PREFIX,
-    encrypt_token,
     decrypt_token,
+    encrypt_token,
 )
 
 
