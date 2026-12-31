@@ -7,6 +7,7 @@ from app.api.auth_routes import router as auth_router
 from app.api.gmail_routes import router as gmail_router
 from app.api.report_routes import router as report_router
 from app.api.routes import router as main_router
+from app.config import validate_settings
 from app.database.database import init_db
 from app.middleware.security import (
     RateLimitMiddleware,
@@ -17,7 +18,7 @@ from app.middleware.security import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create SQLite tables if they do not exist.
+    validate_settings()
     init_db()
     yield
 

@@ -1,60 +1,22 @@
-import os
 from datetime import UTC, datetime, timedelta
 
 import jwt
-from dotenv import load_dotenv
 from pwdlib import PasswordHash
 
-load_dotenv()
-
-
-# ============================================================
-# JWT CONFIGURATION
-# ============================================================
-
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-
-ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256").upper()
-
-ACCESS_TOKEN_EXPIRE_MINUTES = int(
-    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
+from app.config import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    JWT_ALGORITHM,
+    JWT_SECRET_KEY,
 )
 
-# Only allow the algorithm that the application is designed
-# and tested to use.
-ALLOWED_ALGORITHMS = {"HS256"}
+ALGORITHM = JWT_ALGORITHM
 
-if ALGORITHM not in ALLOWED_ALGORITHMS:
-    raise RuntimeError(
-        f"Unsupported JWT algorithm: {ALGORITHM}. "
-        f"Allowed algorithms: {sorted(ALLOWED_ALGORITHMS)}"
-    )
-
-if not JWT_SECRET_KEY:
-    raise RuntimeError(
-        "JWT_SECRET_KEY is not configured. "
-        "Set it in the environment or .env file."
-    )
-
-# Reject obviously weak development secrets.
-if len(JWT_SECRET_KEY) < 32:
-    raise RuntimeError(
-        "JWT_SECRET_KEY is too short. "
-        "Use a cryptographically random secret of at least 32 characters."
-    )
-
-if ACCESS_TOKEN_EXPIRE_MINUTES <= 0:
-    raise RuntimeError(
-        "ACCESS_TOKEN_EXPIRE_MINUTES must be greater than 0."
-    )
+password_hash = PasswordHash.recommended()
 
 
 # ============================================================
 # PASSWORD HASHING
 # ============================================================
-
-password_hash = PasswordHash.recommended()
-
 
 def hash_password(password: str) -> str:
     """Hash a plain-text password."""
@@ -82,6 +44,21 @@ def create_access_token(
 ) -> str:
     """Create a signed JWT access token."""
 
+    if len(JWT_SECRET_KEY.encode("utf-8")) < 32:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must contain at least 32 bytes."
+        )
+
+    if ALGORITHM != "HS256":
+        raise RuntimeError(
+            "Unsupported JWT algorithm. Only HS256 is allowed."
+        )
+
+    if ACCESS_TOKEN_EXPIRE_MINUTES <= 0:
+        raise RuntimeError(
+            "ACCESS_TOKEN_EXPIRE_MINUTES must be greater than zero."
+        )
+
     to_encode = data.copy()
 
     if expires_delta:
@@ -91,16 +68,10 @@ def create_access_token(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )
 
-    to_encode.update(
-        {
-            "exp": expire,
-        }
-    )
+    to_encode.update({"exp": expire})
 
-    encoded_jwt = jwt.encode(
+    return jwt.encode(
         to_encode,
         JWT_SECRET_KEY,
         algorithm=ALGORITHM,
     )
-
-    return encoded_jwt
