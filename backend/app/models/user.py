@@ -30,3 +30,8 @@ class User(Base):
         "EmailReport",
         back_populates="user",
     )
+    email_accounts = relationship(
+    "EmailAccount",
+    back_populates="user",
+    cascade="all, delete-orphan",
+    )

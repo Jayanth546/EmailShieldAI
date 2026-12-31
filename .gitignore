@@ -75,3 +75,20 @@ models/*.joblib
 # Generated PDF reports
 report.pdf
 reports/
+
+# Node.js
+node_modules/
+frontend/node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Frontend build
+frontend/dist/
+
+# Temporary frontend archive
+frontend.zip
+
+# Root npm lockfile (frontend lockfile is retained)
+
+/package-lock.json

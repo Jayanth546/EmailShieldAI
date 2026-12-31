@@ -64,7 +64,7 @@ class EmailRequest(BaseModel):
     def validate_urls(cls, urls):
         for url in urls:
             if len(url) > 2048:
-                raise ValueError("URL exceeds maximum allowed length")
+                raise ValueError("URL exceeds maximum allowed length of 2048 characters")
 
             if "\r" in url or "\n" in url:
                 raise ValueError("URL must not contain newline characters")

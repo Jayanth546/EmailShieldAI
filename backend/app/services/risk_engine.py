@@ -1,9 +1,16 @@
+
 class RiskEngine:
     SAFE_THRESHOLD = 30
     PHISHING_THRESHOLD = 70
-
-    # Maximum contribution from the ML spam model
     MAX_SPAM_SCORE = 40
+
+    def _safe_score(self, result):
+        """Return a valid non-negative analyzer score."""
+        try:
+            score = float(result.get("score", 0))
+            return max(0, round(score))
+        except (TypeError, ValueError, AttributeError):
+            return 0
 
     def _build_reasons(
         self,
@@ -14,116 +21,62 @@ class RiskEngine:
         authentication_result,
         spam_result,
     ):
-        """
-        Build human-readable explanations for the calculated
-        security risk.
-
-        These reasons describe evidence from the security analyzers.
-        They do not claim that the ML model itself identified
-        individual words or phrases.
-        """
-
         reasons = []
 
-        # --------------------------------
-        # Header evidence
-        # --------------------------------
-        header_score = header_result.get("score", 0)
+        analyzers = [
+            ("header", header_result,
+             "Suspicious email header indicators detected."),
+            ("url", url_result,
+             "Suspicious URL indicators detected."),
+            ("body", body_result,
+             "Suspicious language or content detected in the email body."),
+            ("attachment", attachment_result,
+             "Suspicious attachment indicators detected."),
+            ("authentication", authentication_result,
+             "Email authentication checks produced security warnings."),
+        ]
 
-        if header_score > 0:
-            reasons.append({
-                "category": "header",
-                "message": "Suspicious email header indicators detected.",
-                "score": header_score,
-            })
+        for category, result, message in analyzers:
+            score = self._safe_score(result)
 
-        # --------------------------------
-        # URL evidence
-        # --------------------------------
-        url_score = url_result.get("score", 0)
+            if score > 0:
+                reasons.append({
+                    "category": category,
+                    "message": message,
+                    "score": score,
+                })
 
-        if url_score > 0:
-            reasons.append({
-                "category": "url",
-                "message": "Suspicious URL indicators detected.",
-                "score": url_score,
-            })
-
-        # --------------------------------
-        # Body evidence
-        # --------------------------------
-        body_score = body_result.get("score", 0)
-
-        if body_score > 0:
-            reasons.append({
-                "category": "body",
-                "message": "Suspicious language or content detected in the email body.",
-                "score": body_score,
-            })
-
-        # --------------------------------
-        # Attachment evidence
-        # --------------------------------
-        attachment_score = attachment_result.get("score", 0)
-
-        if attachment_score > 0:
-            reasons.append({
-                "category": "attachment",
-                "message": "Suspicious attachment indicators detected.",
-                "score": attachment_score,
-            })
-
-        # --------------------------------
-        # Authentication evidence
-        # --------------------------------
-        authentication_score = authentication_result.get("score", 0)
-
-        if authentication_score > 0:
-            reasons.append({
-                "category": "authentication",
-                "message": "Email authentication checks produced security warnings.",
-                "score": authentication_score,
-            })
-
-        # --------------------------------
-        # ML evidence
-        # --------------------------------
         if spam_result:
-            spam_probability = float(
-                spam_result.get("spam_probability", 0.0)
+            try:
+                probability = float(
+                    spam_result.get("spam_probability", 0.0)
+                )
+                probability = max(0.0, min(1.0, probability))
+            except (TypeError, ValueError, AttributeError):
+                probability = 0.0
+
+            ml_score = round(
+                probability * self.MAX_SPAM_SCORE
             )
 
-            if spam_probability >= 0.70:
+            if probability > 0:
                 reasons.append({
                     "category": "machine_learning",
                     "message": (
-                        f"Machine-learning spam probability is "
-                        f"{spam_probability:.0%}."
+                        f"Machine-learning model estimated "
+                        f"spam probability of {probability:.1%}. "
+                        f"This contributes {ml_score} "
+                        f"points to the overall risk score."
                     ),
-                    "score": round(
-                        spam_probability * self.MAX_SPAM_SCORE
-                    ),
+                    "score": ml_score,
                 })
 
-            elif spam_probability >= 0.50:
-                reasons.append({
-                    "category": "machine_learning",
-                    "message": (
-                        f"Machine-learning model indicates elevated "
-                        f"spam probability of {spam_probability:.0%}."
-                    ),
-                    "score": round(
-                        spam_probability * self.MAX_SPAM_SCORE
-                    ),
-                })
-
-        # --------------------------------
-        # No evidence
-        # --------------------------------
         if not reasons:
             reasons.append({
                 "category": "general",
-                "message": "No significant security risk indicators detected.",
+                "message": (
+                    "No significant security risk indicators detected."
+                ),
                 "score": 0,
             })
 
@@ -138,66 +91,46 @@ class RiskEngine:
         authentication_result,
         spam_result=None,
     ):
-        """
-        Calculate the final email risk score.
+        results = [
+            header_result,
+            url_result,
+            body_result,
+            attachment_result,
+            authentication_result,
+        ]
 
-        The final score combines:
-        - Header analysis
-        - URL analysis
-        - Body analysis
-        - Attachment analysis
-        - Authentication analysis
-        - ML spam probability
-        """
-
-        # --------------------------------
-        # 1. Rule-based security score
-        # --------------------------------
-        rule_based_score = (
-            header_result["score"]
-            + url_result["score"]
-            + body_result["score"]
-            + attachment_result["score"]
-            + authentication_result["score"]
+        rule_based_score = sum(
+            self._safe_score(result)
+            for result in results
         )
 
-        # --------------------------------
-        # 2. ML spam score
-        # --------------------------------
         spam_score = 0
 
         if spam_result:
-            spam_probability = float(
-                spam_result.get("spam_probability", 0.0)
-            )
+            try:
+                probability = float(
+                    spam_result.get("spam_probability", 0.0)
+                )
+                probability = max(0.0, min(1.0, probability))
+            except (TypeError, ValueError, AttributeError):
+                probability = 0.0
 
             spam_score = round(
-                spam_probability * self.MAX_SPAM_SCORE
+                probability * self.MAX_SPAM_SCORE
             )
 
-        # --------------------------------
-        # 3. Final score
-        # --------------------------------
         total_score = min(
             rule_based_score + spam_score,
             100,
         )
 
-        # --------------------------------
-        # 4. Determine verdict
-        # --------------------------------
         if total_score >= self.PHISHING_THRESHOLD:
             verdict = "PHISHING"
-
         elif total_score >= self.SAFE_THRESHOLD:
             verdict = "SUSPICIOUS"
-
         else:
             verdict = "SAFE"
 
-        # --------------------------------
-        # 5. Build explanations
-        # --------------------------------
         reasons = self._build_reasons(
             header_result,
             url_result,
@@ -207,18 +140,12 @@ class RiskEngine:
             spam_result,
         )
 
-        # --------------------------------
-        # 6. Return detailed result
-        # --------------------------------
         return {
             "total_score": total_score,
             "verdict": verdict,
-
             "rule_based_score": rule_based_score,
             "spam_score": spam_score,
-
             "reasons": reasons,
-
             "details": {
                 "header": header_result,
                 "url": url_result,

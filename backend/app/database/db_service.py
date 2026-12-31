@@ -1,9 +1,14 @@
 from app.database.database import SessionLocal
+from app.models.email_account import EmailAccount
 from app.models.email_report import EmailReport
 from app.models.user import User
 
 
 class DatabaseService:
+
+    # ============================================================
+    # EMAIL REPORTS
+    # ============================================================
 
     def save_report(self, user_id, email, result, report_path):
         db = SessionLocal()
@@ -34,25 +39,62 @@ class DatabaseService:
         try:
             return (
                 db.query(EmailReport)
-                .filter(EmailReport.user_id == user_id)
+                .filter(
+                    EmailReport.user_id == user_id
+                )
                 .all()
             )
 
         finally:
             db.close()
 
-    def get_report(self, report_id):
+    def get_report(self, report_id, user_id=None):
         db = SessionLocal()
 
         try:
-            return (
-                db.query(EmailReport)
-                .filter(EmailReport.id == report_id)
-                .first()
+            query = db.query(EmailReport).filter(
+                EmailReport.id == report_id
             )
+
+            if user_id is not None:
+                query = query.filter(
+                    EmailReport.user_id == user_id
+                )
+
+            return query.first()
 
         finally:
             db.close()
+
+    def delete_report(self, report_id, user_id=None):
+        db = SessionLocal()
+
+        try:
+            query = db.query(EmailReport).filter(
+                EmailReport.id == report_id
+            )
+
+            if user_id is not None:
+                query = query.filter(
+                    EmailReport.user_id == user_id
+                )
+
+            report = query.first()
+
+            if report is None:
+                return False
+
+            db.delete(report)
+            db.commit()
+
+            return True
+
+        finally:
+            db.close()
+
+    # ============================================================
+    # USERS
+    # ============================================================
 
     def create_user(self, username, email, hashed_password):
         db = SessionLocal()
@@ -79,7 +121,9 @@ class DatabaseService:
         try:
             return (
                 db.query(User)
-                .filter(User.username == username)
+                .filter(
+                    User.username == username
+                )
                 .first()
             )
 
@@ -92,7 +136,9 @@ class DatabaseService:
         try:
             return (
                 db.query(User)
-                .filter(User.email == email)
+                .filter(
+                    User.email == email
+                )
                 .first()
             )
 
@@ -105,30 +151,140 @@ class DatabaseService:
         try:
             return (
                 db.query(User)
-                .filter(User.id == user_id)
+                .filter(
+                    User.id == user_id
+                )
                 .first()
             )
 
         finally:
             db.close()
 
-def delete_report(self, report_id):
-    db = SessionLocal()
+    # ============================================================
+    # CONNECTED EMAIL ACCOUNTS
+    # ============================================================
 
-    try:
-        report = (
-            db.query(EmailReport)
-            .filter(EmailReport.id == report_id)
-            .first()
-        )
+    def create_email_account(
+        self,
+        user_id,
+        provider,
+        email_address,
+        access_token,
+        refresh_token=None,
+        token_expires_at=None,
+    ):
+        db = SessionLocal()
 
-        if report is None:
-            return False
+        try:
+            account = (
+                db.query(EmailAccount)
+                .filter(
+                    EmailAccount.user_id == user_id,
+                    EmailAccount.provider == provider,
+                    EmailAccount.email_address == email_address,
+                )
+                .order_by(EmailAccount.id.desc())
+                .first()
+            )
 
-        db.delete(report)
-        db.commit()
+            if account:
+                account.access_token = access_token
 
-        return True
+                if refresh_token:
+                    account.refresh_token = refresh_token
 
-    finally:
-        db.close()
+                account.token_expires_at = token_expires_at
+
+                db.commit()
+                db.refresh(account)
+
+                return account
+
+            account = EmailAccount(
+                user_id=user_id,
+                provider=provider,
+                email_address=email_address,
+                access_token=access_token,
+                refresh_token=refresh_token,
+                token_expires_at=token_expires_at,
+            )
+
+            db.add(account)
+            db.commit()
+            db.refresh(account)
+
+            return account
+
+        finally:
+            db.close()
+
+    def get_email_accounts(self, user_id):
+        db = SessionLocal()
+
+        try:
+            return (
+                db.query(EmailAccount)
+                .filter(
+                    EmailAccount.user_id == user_id
+                )
+                .all()
+            )
+
+        finally:
+            db.close()
+
+    def get_email_account(self, account_id, user_id):
+        db = SessionLocal()
+
+        try:
+            return (
+                db.query(EmailAccount)
+                .filter(
+                    EmailAccount.id == account_id,
+                    EmailAccount.user_id == user_id,
+                )
+                .first()
+            )
+
+        finally:
+            db.close()
+
+    def delete_email_account(self, account_id, user_id):
+        db = SessionLocal()
+
+        try:
+            account = (
+                db.query(EmailAccount)
+                .filter(
+                    EmailAccount.id == account_id,
+                    EmailAccount.user_id == user_id,
+                )
+                .first()
+            )
+
+            if account is None:
+                return False
+
+            db.delete(account)
+            db.commit()
+
+            return True
+
+        finally:
+            db.close()
+
+    def get_user_by_login(self, login):
+        db = SessionLocal()
+
+        try:
+            return (
+                db.query(User)
+                .filter(
+                    (User.username == login)
+                    | (User.email == login)
+                )
+                .first()
+            )
+
+        finally:
+            db.close()
