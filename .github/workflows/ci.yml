@@ -33,11 +33,15 @@ jobs:
 
       - name: Generate ephemeral CI JWT secret
         run: |
-          echo "JWT_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')" >> "$GITHUB_ENV"
+          JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$JWT_SECRET_KEY"
+          echo "JWT_SECRET_KEY=$JWT_SECRET_KEY" >> "$GITHUB_ENV"
 
       - name: Generate temporary Fernet key
         run: |
-          python -c "from cryptography.fernet import Fernet; print('FERNET_KEY=' + Fernet.generate_key().decode())" >> "$GITHUB_ENV"
+          FERNET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          echo "::add-mask::$FERNET_KEY"
+          echo "FERNET_KEY=$FERNET_KEY" >> "$GITHUB_ENV"
 
       - name: Python compile check
         working-directory: backend
