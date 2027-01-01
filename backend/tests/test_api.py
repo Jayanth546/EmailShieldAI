@@ -365,7 +365,7 @@ def test_get_reports():
     assert "message_id" in report
     assert "risk_level" in report
     assert "total_score" in report
-    assert "report_path" in report
+    assert "report_path" not in report
 
 
 def test_get_report():
@@ -398,7 +398,7 @@ def test_get_report():
     assert data["risk_level"] == "Phishing"
     assert data["total_score"] == 100
     assert "body" in data
-    assert "report_path" in data
+    assert "report_path" not in data
 
 
 def test_get_nonexistent_report():

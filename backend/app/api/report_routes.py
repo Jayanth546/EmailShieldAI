@@ -109,7 +109,6 @@ def get_reports(
             "message_id": report.message_id,
             "risk_level": report.risk_level,
             "total_score": report.total_score,
-            "report_path": report.report_path,
         }
         for report in reports
     ]
@@ -142,9 +141,7 @@ def get_report(
         "body": report.body,
         "risk_level": report.risk_level,
         "total_score": report.total_score,
-        "report_path": report.report_path,
     }
-
 
 # ============================================================
 # DOWNLOAD REPORT PDF
