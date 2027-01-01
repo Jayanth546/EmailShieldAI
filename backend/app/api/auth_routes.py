@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.auth.dependencies import get_current_user
 from app.auth.security import (
+    DUMMY_PASSWORD_HASH,
     create_access_token,
     hash_password,
     verify_password,
@@ -179,6 +180,13 @@ async def login_user(request: Request):
     existing_user = db.get_user_by_login(username)
 
     if existing_user is None:
+
+        # Perform password verification even for unknown usernames
+        # to reduce username-enumeration timing differences.
+        verify_password(
+            password,
+            DUMMY_PASSWORD_HASH,
+        )
 
         LoginBruteForceMiddleware.record_failure(client_ip)
 

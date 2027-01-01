@@ -186,6 +186,43 @@ def test_login_unknown_user():
     assert response.json()["detail"] == "Invalid username or password"
 
 
+def test_unknown_user_login_performs_dummy_password_verification(
+    monkeypatch,
+):
+    from app.api import auth_routes
+    from app.auth.security import DUMMY_PASSWORD_HASH
+
+    verification_calls = []
+
+    def mock_verify_password(password, hashed_password):
+        verification_calls.append((password, hashed_password))
+        return False
+
+    monkeypatch.setattr(
+        auth_routes,
+        "verify_password",
+        mock_verify_password,
+    )
+
+    response = client.post(
+        "/auth/login",
+        json={
+            "username": f"unknown_{uuid.uuid4().hex}",
+            "password": "Password123!",
+        },
+    )
+
+    assert response.status_code == 401
+
+    assert response.json()["detail"] == (
+        "Invalid username or password"
+    )
+
+    assert verification_calls == [
+        ("Password123!", DUMMY_PASSWORD_HASH)
+    ]
+
+
 def test_form_login_rejects_oversized_username():
     response = client.post(
         "/auth/login",

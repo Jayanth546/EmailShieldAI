@@ -13,6 +13,11 @@ ALGORITHM = JWT_ALGORITHM
 
 password_hash = PasswordHash.recommended()
 
+# Used to perform password verification for unknown usernames.
+# This hash is not associated with any real user account.
+DUMMY_PASSWORD_HASH = password_hash.hash(
+    "EmailShieldAI-dummy-password-not-a-real-account"
+)
 
 # ============================================================
 # PASSWORD HASHING
