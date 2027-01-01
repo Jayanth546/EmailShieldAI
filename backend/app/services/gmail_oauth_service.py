@@ -1,4 +1,3 @@
-
 import secrets
 import time
 from threading import Lock
@@ -13,8 +12,13 @@ from app.config import (
 )
 
 
+class OAuthFlowCapacityError(RuntimeError):
+    """Raised when the pending OAuth flow store reaches capacity."""
+
+
 class GmailOAuthService:
     STATE_TTL_SECONDS = 600
+    MAX_PENDING_FLOWS = 1000
 
     def __init__(self):
         self.client_config = {
@@ -53,12 +57,17 @@ class GmailOAuthService:
         now = time.monotonic()
 
         with self._lock:
-            # Remove expired flows.
+            # Remove expired flows before checking capacity.
             self._flows = {
                 key: value
                 for key, value in self._flows.items()
                 if now - value["created_at"] < self.STATE_TTL_SECONDS
             }
+
+            if len(self._flows) >= self.MAX_PENDING_FLOWS:
+                raise OAuthFlowCapacityError(
+                    "Pending OAuth flow capacity reached."
+                )
 
             self._flows[state] = {
                 "flow": flow,
@@ -75,7 +84,9 @@ class GmailOAuthService:
             stored = self._flows.pop(state, None)
 
         if stored is None:
-            raise ValueError("Invalid, expired, or already-used OAuth state")
+            raise ValueError(
+                "Invalid, expired, or already-used OAuth state"
+            )
 
         if now - stored["created_at"] >= self.STATE_TTL_SECONDS:
             raise ValueError("OAuth state has expired")

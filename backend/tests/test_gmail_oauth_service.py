@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.services.gmail_oauth_service import GmailOAuthService
+from app.services.gmail_oauth_service import GmailOAuthService, OAuthFlowCapacityError
 
 
 def create_mock_flow():
@@ -91,3 +91,49 @@ def test_expired_oauth_state_is_rejected(mock_flow_factory):
         )
 
     mock_flow.fetch_token.assert_not_called()
+
+
+@patch("app.services.gmail_oauth_service.Flow.from_client_config")
+def test_pending_oauth_flow_storage_is_bounded(mock_flow_factory):
+    mock_flow_factory.side_effect = (
+        lambda *args, **kwargs: create_mock_flow()
+    )
+
+    service = GmailOAuthService()
+    service.MAX_PENDING_FLOWS = 2
+
+    _, first_state = service.create_authorization_url(user_id=1)
+    _, second_state = service.create_authorization_url(user_id=2)
+
+    with pytest.raises(OAuthFlowCapacityError):
+        service.create_authorization_url(user_id=3)
+
+    assert len(service._flows) == 2
+    assert first_state in service._flows
+    assert second_state in service._flows
+
+
+@patch("app.services.gmail_oauth_service.Flow.from_client_config")
+def test_expired_flows_are_removed_before_capacity_check(
+    mock_flow_factory,
+):
+    mock_flow_factory.side_effect = (
+        lambda *args, **kwargs: create_mock_flow()
+    )
+
+    service = GmailOAuthService()
+    service.MAX_PENDING_FLOWS = 1
+
+    _, expired_state = service.create_authorization_url(user_id=1)
+
+    service._flows[expired_state]["created_at"] = (
+        time.monotonic()
+        - service.STATE_TTL_SECONDS
+        - 1
+    )
+
+    _, new_state = service.create_authorization_url(user_id=2)
+
+    assert expired_state not in service._flows
+    assert new_state in service._flows
+    assert len(service._flows) == 1

@@ -1,4 +1,3 @@
-
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -14,7 +13,10 @@ from app.auth.security import (
 from app.database.db_service import DatabaseService
 from app.middleware.security import LoginBruteForceMiddleware
 from app.schemas.user_schema import Token, UserLogin, UserRegister
-from app.services.gmail_oauth_service import GmailOAuthService
+from app.services.gmail_oauth_service import (
+    GmailOAuthService,
+    OAuthFlowCapacityError,
+)
 
 router = APIRouter(
     prefix="/auth",
@@ -241,6 +243,16 @@ def google_login(
                 user_id=current_user.id,
             )
         )
+
+    except OAuthFlowCapacityError as exc:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Gmail authorization is temporarily unavailable",
+            headers={
+                "Retry-After": "60",
+            },
+        ) from exc
 
     except Exception as exc:
 

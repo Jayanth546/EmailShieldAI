@@ -4,12 +4,14 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from app.api import auth_routes
 from app.api.gmail_routes import (
     analysis_service,
     gmail_service,
 )
 from app.auth.dependencies import get_current_user
 from app.main import app
+from app.services.gmail_oauth_service import OAuthFlowCapacityError
 
 client = TestClient(app)
 
@@ -126,3 +128,30 @@ def test_dashboard_continues_when_one_email_fails():
     assert "email_1" in returned_ids
     assert "email_2" not in returned_ids
     assert "email_3" in returned_ids
+
+def test_google_login_returns_503_when_oauth_capacity_is_full(
+    monkeypatch,
+):
+    user = SimpleNamespace(id=1)
+
+    def raise_capacity_error(user_id):
+        raise OAuthFlowCapacityError("Pending flow capacity reached")
+
+    monkeypatch.setattr(
+        auth_routes.gmail_oauth,
+        "create_authorization_url",
+        raise_capacity_error,
+    )
+
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    try:
+        response = client.get("/auth/google/login")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "60"
+    assert response.json()["detail"] == (
+        "Gmail authorization is temporarily unavailable"
+    )
