@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +12,83 @@ router = APIRouter()
 
 db = DatabaseService()
 
+
+# ============================================================
+# REPORT FILE SECURITY
+# ============================================================
+
+def _resolve_report_pdf_path(stored_path: str) -> Path:
+    """
+    Validate a stored report path.
+
+    Reject symbolic links in any path component below
+    the configured reports directory.
+    """
+
+    configured_reports_dir = Path(
+        os.path.abspath(REPORTS_DIR)
+    )
+
+    reports_dir = REPORTS_DIR.resolve()
+
+    report_path = Path(stored_path)
+
+    # Reject parent-directory traversal.
+    if ".." in report_path.parts:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid report path",
+        )
+
+    # Resolve relative paths against the application directory.
+    if not report_path.is_absolute():
+        report_path = Path("/app") / report_path
+
+    # Normalize the path without resolving symbolic links.
+    report_path = Path(os.path.abspath(report_path))
+
+    # Ensure the supplied path belongs to the configured directory.
+    try:
+        relative_path = report_path.relative_to(
+            configured_reports_dir
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid report path",
+        ) from exc
+
+    # Reject symbolic links in every component below the
+    # configured reports directory.
+    current_path = configured_reports_dir
+
+    for component in relative_path.parts:
+        current_path = current_path / component
+
+        if current_path.is_symlink():
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid report file",
+            )
+
+    # Construct the corresponding path under the canonical root.
+    report_path = reports_dir.joinpath(*relative_path.parts)
+
+    # Only allow PDF files.
+    if report_path.suffix.lower() != ".pdf":
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid report file",
+        )
+
+    # Reject directories and other non-regular file targets.
+    if report_path.exists() and not report_path.is_file():
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid report file",
+        )
+
+    return report_path
 
 # ============================================================
 # GET ALL REPORTS FOR CURRENT USER
@@ -86,32 +164,9 @@ def download_report_pdf(
             detail="Report not found",
         )
 
-    # Resolve the configured reports directory.
-    reports_dir = REPORTS_DIR.resolve()
-
-    # Resolve the stored PDF path safely.
-    report_path = Path(report.report_path)
-
-    if not report_path.is_absolute():
-        report_path = Path("/app") / report_path
-
-    report_path = report_path.resolve()
-
-    # Ensure the PDF is inside the configured reports directory.
-    try:
-        report_path.relative_to(reports_dir)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid report path",
-        ) from exc
-
-    # Only allow PDF files.
-    if report_path.suffix.lower() != ".pdf":
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid report file",
-        )
+    report_path = _resolve_report_pdf_path(
+        report.report_path
+    )
 
     # Verify that the PDF exists.
     if not report_path.is_file():
@@ -147,38 +202,16 @@ def delete_report(
             detail="Report not found",
         )
 
-    # Delete PDF file first.
+    # Validate the stored PDF path before deleting anything.
     if report.report_path:
-        report_path = Path(report.report_path)
-
-        # Resolve the configured reports directory.
-        reports_dir = REPORTS_DIR.resolve()
-
-        if not report_path.is_absolute():
-            report_path = Path("/app") / report_path
-
-        report_path = report_path.resolve()
-
-        # Prevent path traversal.
-        try:
-            report_path.relative_to(reports_dir)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid report path",
-            ) from exc
-
-        # Only delete PDF files.
-        if report_path.suffix.lower() != ".pdf":
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid report file",
-            )
+        report_path = _resolve_report_pdf_path(
+            report.report_path
+        )
 
         if report_path.is_file():
             report_path.unlink()
 
-    # Delete database record using report ID and user ID.
+    # Delete the database record using both IDs.
     deleted = db.delete_report(
         report_id,
         user_id=current_user.id,
