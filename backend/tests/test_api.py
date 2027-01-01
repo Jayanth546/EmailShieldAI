@@ -494,11 +494,8 @@ def test_user_cannot_delete_another_users_report():
         headers=headers_b,
     )
 
-    assert response.status_code == 403
-
-    assert response.json()["detail"] == (
-        "You do not have permission to delete this report"
-    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Report not found"
 
     # Confirm User A's report still exists.
     owner_response = client.get(
@@ -540,11 +537,8 @@ def test_user_cannot_access_another_users_report():
         },
     )
 
-    assert response.status_code == 403
-
-    assert response.json()["detail"] == (
-        "You do not have permission to access this report"
-    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Report not found"
 
 
 # ============================================================
@@ -584,8 +578,8 @@ def test_user_cannot_download_another_users_pdf():
         },
     )
 
-    assert response.status_code == 403
-
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Report not found"
 
 # ============================================================
 # AUTHORIZATION HEADER SECURITY TESTS

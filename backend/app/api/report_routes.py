@@ -12,6 +12,10 @@ router = APIRouter()
 db = DatabaseService()
 
 
+# ============================================================
+# GET ALL REPORTS FOR CURRENT USER
+# ============================================================
+
 @router.get("/reports")
 def get_reports(
     current_user=Depends(get_current_user),
@@ -31,24 +35,24 @@ def get_reports(
     ]
 
 
+# ============================================================
+# GET SINGLE REPORT
+# ============================================================
+
 @router.get("/reports/{report_id}")
 def get_report(
     report_id: int,
     current_user=Depends(get_current_user),
 ):
-    report = db.get_report(report_id)
+    report = db.get_report(
+        report_id,
+        user_id=current_user.id,
+    )
 
     if report is None:
         raise HTTPException(
             status_code=404,
             detail="Report not found",
-        )
-
-    # Ownership check
-    if report.user_id != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to access this report",
         )
 
     return {
@@ -62,12 +66,19 @@ def get_report(
     }
 
 
+# ============================================================
+# DOWNLOAD REPORT PDF
+# ============================================================
+
 @router.get("/reports/{report_id}/pdf")
 def download_report_pdf(
     report_id: int,
     current_user=Depends(get_current_user),
 ):
-    report = db.get_report(report_id)
+    report = db.get_report(
+        report_id,
+        user_id=current_user.id,
+    )
 
     if report is None:
         raise HTTPException(
@@ -75,17 +86,10 @@ def download_report_pdf(
             detail="Report not found",
         )
 
-    # Ownership check
-    if report.user_id != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to access this report",
-        )
-
-    # Resolve the configured reports directory
+    # Resolve the configured reports directory.
     reports_dir = REPORTS_DIR.resolve()
 
-    # Resolve the stored PDF path safely
+    # Resolve the stored PDF path safely.
     report_path = Path(report.report_path)
 
     if not report_path.is_absolute():
@@ -93,7 +97,7 @@ def download_report_pdf(
 
     report_path = report_path.resolve()
 
-    # Ensure the PDF is inside the configured reports directory
+    # Ensure the PDF is inside the configured reports directory.
     try:
         report_path.relative_to(reports_dir)
     except ValueError as exc:
@@ -102,14 +106,14 @@ def download_report_pdf(
             detail="Invalid report path",
         ) from exc
 
-    # Only allow PDF files
+    # Only allow PDF files.
     if report_path.suffix.lower() != ".pdf":
         raise HTTPException(
             status_code=400,
             detail="Invalid report file",
         )
 
-    # Verify that the PDF exists
+    # Verify that the PDF exists.
     if not report_path.is_file():
         raise HTTPException(
             status_code=404,
@@ -123,12 +127,19 @@ def download_report_pdf(
     )
 
 
+# ============================================================
+# DELETE REPORT
+# ============================================================
+
 @router.delete("/reports/{report_id}")
 def delete_report(
     report_id: int,
     current_user=Depends(get_current_user),
 ):
-    report = db.get_report(report_id)
+    report = db.get_report(
+        report_id,
+        user_id=current_user.id,
+    )
 
     if report is None:
         raise HTTPException(
@@ -136,18 +147,11 @@ def delete_report(
             detail="Report not found",
         )
 
-    # Ownership check
-    if report.user_id != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to delete this report",
-        )
-
-    # Delete PDF file first
+    # Delete PDF file first.
     if report.report_path:
         report_path = Path(report.report_path)
 
-        # Resolve the configured reports directory
+        # Resolve the configured reports directory.
         reports_dir = REPORTS_DIR.resolve()
 
         if not report_path.is_absolute():
@@ -155,7 +159,7 @@ def delete_report(
 
         report_path = report_path.resolve()
 
-        # Prevent path traversal
+        # Prevent path traversal.
         try:
             report_path.relative_to(reports_dir)
         except ValueError as exc:
@@ -164,7 +168,7 @@ def delete_report(
                 detail="Invalid report path",
             ) from exc
 
-        # Only delete PDF files
+        # Only delete PDF files.
         if report_path.suffix.lower() != ".pdf":
             raise HTTPException(
                 status_code=400,
@@ -174,7 +178,7 @@ def delete_report(
         if report_path.is_file():
             report_path.unlink()
 
-    # Delete database record
+    # Delete database record using report ID and user ID.
     deleted = db.delete_report(
         report_id,
         user_id=current_user.id,
