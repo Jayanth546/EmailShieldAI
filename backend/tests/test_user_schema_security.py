@@ -4,44 +4,70 @@ from pydantic import ValidationError
 from app.schemas.user_schema import UserLogin, UserRegister
 
 
-def create_registration(password: str) -> UserRegister:
+def create_registration(
+    password: str = "Password123!",
+    username: str = "security_test_user",
+) -> UserRegister:
     return UserRegister(
-        username="security_test_user",
+        username=username,
         email="security@example.com",
         password=password,
     )
 
 
 def test_registration_accepts_minimum_12_character_password():
-    user = create_registration("Password123!")
+    user = create_registration()
 
     assert user.password == "Password123!"
 
 
-def test_registration_rejects_password_shorter_than_12_characters():
+def test_registration_rejects_short_password():
     with pytest.raises(ValidationError):
-        create_registration("Password1!")
+        create_registration(password="Password1!")
 
 
 def test_registration_accepts_128_character_password():
-    password = "A" * 128
-
-    user = create_registration(password)
+    user = create_registration(password="A" * 128)
 
     assert len(user.password) == 128
 
 
 def test_registration_rejects_password_longer_than_128_characters():
     with pytest.raises(ValidationError):
-        create_registration("A" * 129)
+        create_registration(password="A" * 129)
 
 
 def test_existing_login_schema_accepts_older_passwords():
-    # Existing users should not be locked out by the new
-    # registration-only password length requirement.
     user = UserLogin(
         username="existing_user",
         password="OldPass1!",
     )
 
     assert user.password == "OldPass1!"
+
+
+def test_registration_accepts_100_character_username():
+    user = create_registration(username="a" * 100)
+
+    assert len(user.username) == 100
+
+
+def test_registration_rejects_username_longer_than_100_characters():
+    with pytest.raises(ValidationError):
+        create_registration(username="a" * 101)
+
+
+def test_registration_rejects_username_shorter_than_3_characters():
+    with pytest.raises(ValidationError):
+        create_registration(username="ab")
+
+
+def test_registration_strips_username_whitespace():
+    user = create_registration(username="  jayanth_security  ")
+
+    assert user.username == "jayanth_security"
+
+
+def test_registration_rejects_whitespace_only_username():
+    with pytest.raises(ValidationError):
+        create_registration(username="     ")
