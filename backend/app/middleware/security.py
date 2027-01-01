@@ -7,6 +7,8 @@ from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app.config import APP_ENV
+
 # ============================================================
 # Configuration
 # ============================================================
@@ -315,18 +317,22 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "camera=(), microphone=(), geolocation=()"
         )
 
+        # Prevent sensitive authentication and email data from
+        # being stored in browser or intermediary caches.
         if request.url.path.startswith(
-            ("/auth", "/analyze", "/reports")
+            ("/auth", "/analyze", "/reports", "/gmail")
         ):
             response.headers["Cache-Control"] = "no-store"
 
-        if request.url.scheme == "https":
+        # Production deployments may terminate TLS at a reverse
+        # proxy, so the backend may receive an HTTP request even
+        # when the original client connection used HTTPS.
+        if request.url.scheme == "https" or APP_ENV == "production":
             response.headers["Strict-Transport-Security"] = (
                 "max-age=31536000; includeSubDomains"
             )
 
         return response
-
 
 # ============================================================
 # Login brute-force protection

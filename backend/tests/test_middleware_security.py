@@ -322,3 +322,54 @@ def test_rate_limiter_removes_expired_client_entries(
     assert len(middleware.requests) == 1
 
     assert "192.0.2.12" in middleware.requests
+
+def test_gmail_responses_are_not_cached():
+    response = client.get(
+        "/gmail/messages",
+        headers={"Host": "localhost"},
+    )
+
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_hsts_is_added_in_production_behind_reverse_proxy(
+    monkeypatch,
+):
+    import app.middleware.security as security_module
+
+    monkeypatch.setattr(
+        security_module,
+        "APP_ENV",
+        "production",
+    )
+
+    response = client.get(
+        "/health",
+        headers={"Host": "localhost"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["strict-transport-security"] == (
+        "max-age=31536000; includeSubDomains"
+    )
+
+
+def test_hsts_is_not_added_to_development_http_responses(
+    monkeypatch,
+):
+    import app.middleware.security as security_module
+
+    monkeypatch.setattr(
+        security_module,
+        "APP_ENV",
+        "development",
+    )
+
+    response = client.get(
+        "/health",
+        headers={"Host": "localhost"},
+    )
+
+    assert response.status_code == 200
+    assert "strict-transport-security" not in response.headers
