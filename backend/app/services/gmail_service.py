@@ -1,4 +1,3 @@
-
 import base64
 import re
 from html.parser import HTMLParser
@@ -11,8 +10,22 @@ from app.config import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 from app.database.db_service import DatabaseService
 
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+
 MAX_URL_LENGTH = 2048
 
+# Gmail MIME parsing limits.
+MAX_MIME_DEPTH = 10
+MAX_MIME_PARTS = 100
+MAX_DECODED_BODY_BYTES = 1_000_000
+
+MAX_ENCODED_BODY_BYTES = (
+    (MAX_DECODED_BODY_BYTES + 2) // 3
+) * 4
+
+
+# ============================================================
+# HTML EMAIL EXTRACTOR
+# ============================================================
 
 class EmailHTMLExtractor(HTMLParser):
     """Extract readable text and HTTP(S) destinations from HTML email."""
@@ -45,14 +58,18 @@ class EmailHTMLExtractor(HTMLParser):
         ).strip()
 
 
+# ============================================================
+# GMAIL SERVICE
+# ============================================================
+
 class GmailService:
 
     def __init__(self):
         self.db = DatabaseService()
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # GMAIL AUTHENTICATION
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
     def get_gmail_service(self, user_id: int):
         accounts = self.db.get_email_accounts(user_id)
@@ -95,9 +112,9 @@ class GmailService:
             credentials=credentials,
         )
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # PROFILE AND MESSAGE RETRIEVAL
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
     def get_profile(self, user_id: int):
         service = self.get_gmail_service(user_id)
@@ -141,29 +158,38 @@ class GmailService:
             "snippet": message.get("snippet", ""),
         }
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # BODY DECODING
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
-    def _decode_body(self, data: str) -> str:
+    def _decode_body_bytes(self, data: str) -> bytes:
         if not data:
-            return ""
+            return b""
 
         padding = "=" * (-len(data) % 4)
 
         try:
-            decoded = base64.urlsafe_b64decode(data + padding)
-
-            return decoded.decode(
-                "utf-8",
-                errors="replace",
-            )
+            return base64.urlsafe_b64decode(data + padding)
         except (ValueError, TypeError):
-            return ""
+            return b""
+
+    def _decode_body(self, data: str) -> str:
+        return self._decode_body_bytes(data).decode(
+            "utf-8",
+            errors="replace",
+        )
+    # --------------------------------------------------------
+    # MIME PAYLOAD EXTRACTION
+    # --------------------------------------------------------
 
     def _extract_payload_content(self, payload: dict):
         """
-        Collect all plain-text and HTML MIME parts.
+        Collect plain-text and HTML MIME parts.
+
+        Enforces limits on:
+        - MIME nesting depth
+        - Total MIME parts
+        - Combined encoded body size
 
         Returns:
             body: Plain text or extracted HTML text.
@@ -174,15 +200,92 @@ class GmailService:
         plain_parts = []
         html_parts = []
 
-        def walk(part):
-            mime_type = part.get("mimeType", "").lower()
+        total_parts = 0
+        total_encoded_bytes = 0
+        total_decoded_bytes = 0
 
-            data = part.get(
-                "body", {}
-            ).get("data", "")
+        def walk(part: dict, depth: int = 0):
+            nonlocal total_parts
+            nonlocal total_encoded_bytes
+            nonlocal total_decoded_bytes
+
+            # Validate MIME structure.
+            if not isinstance(part, dict):
+                raise TypeError(
+                    "Invalid Gmail MIME structure"
+                )
+
+            # Enforce nesting depth.
+            if depth > MAX_MIME_DEPTH:
+                raise ValueError(
+                    "Gmail message MIME nesting exceeds the maximum depth"
+                )
+
+            # Count MIME parts.
+            total_parts += 1
+
+            if total_parts > MAX_MIME_PARTS:
+                raise ValueError(
+                    "Gmail message contains too many MIME parts"
+                )
+
+            mime_type = part.get("mimeType", "")
+
+            if not isinstance(mime_type, str):
+                raise TypeError(
+                    "Invalid Gmail MIME structure"
+                )
+
+            mime_type = mime_type.lower()
+
+            # Read MIME body data.
+            body = part.get("body", {})
+
+            if body is None:
+                body = {}
+
+            if not isinstance(body, dict):
+                raise TypeError(
+                    "Invalid Gmail MIME structure"
+                )
+
+            data = body.get("data", "")
 
             if data:
-                content = self._decode_body(data)
+                if not isinstance(data, str):
+                    raise TypeError(
+                        "Invalid Gmail MIME body data"
+                    )
+
+                # Gmail base64 data should be ASCII.
+                try:
+                    encoded_length = len(data.encode("ascii"))
+                except UnicodeEncodeError as exc:
+                    raise ValueError(
+                        "Invalid Gmail MIME body data"
+                    ) from exc
+
+                total_encoded_bytes += encoded_length
+
+                # Reject oversized content before decoding.
+                if total_encoded_bytes > MAX_ENCODED_BODY_BYTES:
+                    raise ValueError(
+                        "Gmail message body exceeds the maximum allowed size"
+                    )
+
+                decoded = self._decode_body_bytes(data)
+                total_decoded_bytes += len(decoded)
+
+                if total_decoded_bytes > MAX_DECODED_BODY_BYTES:
+                    raise ValueError(
+                        "Gmail message decoded body exceeds "
+                        "the maximum allowed size"
+                    )
+
+                content = decoded.decode(
+                    "utf-8",
+                    errors="replace",
+                )
 
                 if mime_type == "text/plain":
                     plain_parts.append(content)
@@ -190,8 +293,22 @@ class GmailService:
                 elif mime_type == "text/html":
                     html_parts.append(content)
 
-            for child in part.get("parts", []):
-                walk(child)
+            # Recursively process child MIME parts.
+            children = part.get("parts", [])
+
+            if children is None:
+                children = []
+
+            if not isinstance(children, list):
+                raise TypeError(
+                    "Invalid Gmail MIME structure"
+                )
+
+            for child in children:
+                walk(
+                    child,
+                    depth + 1,
+                )
 
         walk(payload)
 
@@ -220,9 +337,9 @@ class GmailService:
         body, _, _ = self._extract_payload_content(payload)
         return body
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # HEADER EXTRACTION
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
     def _get_header(
         self,
@@ -238,9 +355,9 @@ class GmailService:
 
         return ""
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # URL EXTRACTION
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
     def _extract_urls(self, text: str) -> list[str]:
         if not text:
@@ -261,9 +378,9 @@ class GmailService:
 
         return list(dict.fromkeys(cleaned_urls))[:100]
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # ATTACHMENT EXTRACTION
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
     def _extract_attachments(self, payload: dict) -> list[str]:
         attachments = []
@@ -281,9 +398,9 @@ class GmailService:
 
         return list(dict.fromkeys(attachments))[:50]
 
-    # --------------------------------------------------
+    # --------------------------------------------------------
     # COMPLETE EMAIL PARSING
-    # --------------------------------------------------
+    # --------------------------------------------------------
 
     def parse_message(self, message: dict) -> dict:
         payload = message.get("payload", {})
