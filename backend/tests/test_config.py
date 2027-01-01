@@ -109,3 +109,61 @@ def test_unknown_application_environment_is_rejected(
 
     with pytest.raises(RuntimeError, match="APP_ENV"):
         config.validate_settings()
+
+
+def test_production_rejects_http_cors_origins(
+    valid_settings,
+    monkeypatch,
+):
+    monkeypatch.setattr(config, "APP_ENV", "production")
+
+    monkeypatch.setattr(
+        config,
+        "ALLOWED_HOSTS_ENV",
+        "api.example.com",
+    )
+
+    monkeypatch.setattr(
+        config,
+        "ALLOWED_HOSTS",
+        ["api.example.com"],
+    )
+
+    monkeypatch.setattr(
+        config,
+        "CORS_ALLOWED_ORIGINS",
+        ["http://frontend.example.com"],
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Production CORS_ALLOWED_ORIGINS entries must use HTTPS",
+    ):
+        config.validate_settings()
+
+
+def test_production_accepts_https_cors_origins(
+    valid_settings,
+    monkeypatch,
+):
+    monkeypatch.setattr(config, "APP_ENV", "production")
+
+    monkeypatch.setattr(
+        config,
+        "ALLOWED_HOSTS_ENV",
+        "api.example.com",
+    )
+
+    monkeypatch.setattr(
+        config,
+        "ALLOWED_HOSTS",
+        ["api.example.com"],
+    )
+
+    monkeypatch.setattr(
+        config,
+        "CORS_ALLOWED_ORIGINS",
+        ["https://frontend.example.com"],
+    )
+
+    config.validate_settings()

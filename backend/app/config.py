@@ -156,6 +156,15 @@ def validate_settings() -> None:
                 f"Invalid CORS_ALLOWED_ORIGINS entry: {origin}"
             )
 
+        elif (
+            APP_ENV == "production"
+            and parsed_origin.scheme != "https"
+        ):
+            errors.append(
+                "Production CORS_ALLOWED_ORIGINS entries "
+                "must use HTTPS."
+            )
+
     # JWT secret
     placeholder_secrets = {
         "secret",
