@@ -338,9 +338,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # Login brute-force protection
 # ============================================================
 
-
 class LoginBruteForceMiddleware(BaseHTTPMiddleware):
-    """Track failed login attempts by client IP."""
+    """
+    Track failed login attempts by client IP.
+
+    Active failure records are never evicted just to make room
+    for new clients. Expired records are cleaned when capacity
+    is reached.
+    """
 
     failed_attempts: ClassVar[dict] = {}
     _lock = Lock()
@@ -348,6 +353,8 @@ class LoginBruteForceMiddleware(BaseHTTPMiddleware):
 
     @classmethod
     def _cleanup(cls, client_ip: str) -> deque:
+        """Remove expired failures for one client."""
+
         now = time.monotonic()
         window_start = now - LOGIN_FAILURE_WINDOW
 
@@ -364,36 +371,81 @@ class LoginBruteForceMiddleware(BaseHTTPMiddleware):
         return attempts
 
     @classmethod
+    def _prune_expired_clients(cls) -> None:
+        """Remove all expired client records."""
+
+        window_start = time.monotonic() - LOGIN_FAILURE_WINDOW
+
+        for client_ip, attempts in list(cls.failed_attempts.items()):
+
+            while attempts and attempts[0] < window_start:
+                attempts.popleft()
+
+            if not attempts:
+                cls.failed_attempts.pop(client_ip, None)
+
+    @classmethod
     def is_blocked(cls, client_ip: str) -> bool:
+        """Check whether a client must be blocked."""
+
         with cls._lock:
             attempts = cls._cleanup(client_ip)
-            return len(attempts) >= LOGIN_FAILURE_LIMIT
+
+            if len(attempts) >= LOGIN_FAILURE_LIMIT:
+                return True
+
+            # Existing tracked clients retain their records.
+            # New clients are rejected when tracking is full.
+            if (
+                client_ip not in cls.failed_attempts
+                and len(cls.failed_attempts) >= cls.MAX_TRACKED_IPS
+            ):
+                cls._prune_expired_clients()
+
+                return (
+                    len(cls.failed_attempts) >= cls.MAX_TRACKED_IPS
+                )
+
+            return False
 
     @classmethod
     def record_failure(cls, client_ip: str) -> None:
+        """Record a failed authentication attempt."""
+
         with cls._lock:
             attempts = cls._cleanup(client_ip)
 
-            if not attempts and len(cls.failed_attempts) >= cls.MAX_TRACKED_IPS:
-                oldest_ip = min(
-                    cls.failed_attempts,
-                    key=lambda ip: cls.failed_attempts[ip][0],
-                )
-                cls.failed_attempts.pop(oldest_ip, None)
+            if (
+                client_ip not in cls.failed_attempts
+                and len(cls.failed_attempts) >= cls.MAX_TRACKED_IPS
+            ):
+                cls._prune_expired_clients()
+
+                # Never evict an active client's failure record.
+                if len(cls.failed_attempts) >= cls.MAX_TRACKED_IPS:
+                    return
 
             attempts.append(time.monotonic())
             cls.failed_attempts[client_ip] = attempts
 
     @classmethod
     def clear_failures(cls, client_ip: str) -> None:
+        """Clear failures after successful authentication."""
+
         with cls._lock:
             cls.failed_attempts.pop(client_ip, None)
 
     async def dispatch(self, request: Request, call_next):
+        """Apply brute-force protection to the login endpoint."""
+
         if request.url.path != "/auth/login":
             return await call_next(request)
 
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = (
+            request.client.host
+            if request.client
+            else "unknown"
+        )
 
         if self.is_blocked(client_ip):
             return JSONResponse(
@@ -404,7 +456,9 @@ class LoginBruteForceMiddleware(BaseHTTPMiddleware):
                         "Please try again later."
                     )
                 },
-                headers={"Retry-After": str(LOGIN_FAILURE_WINDOW)},
+                headers={
+                    "Retry-After": str(LOGIN_FAILURE_WINDOW)
+                },
             )
 
         return await call_next(request)
