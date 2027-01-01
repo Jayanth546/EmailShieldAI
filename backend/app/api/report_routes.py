@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -12,6 +13,7 @@ router = APIRouter()
 
 db = DatabaseService()
 
+logger = logging.getLogger(__name__)
 
 # ============================================================
 # REPORT FILE SECURITY
@@ -191,6 +193,7 @@ def delete_report(
     report_id: int,
     current_user=Depends(get_current_user),
 ):
+    # Find report belonging to authenticated user.
     report = db.get_report(
         report_id,
         user_id=current_user.id,
@@ -202,16 +205,15 @@ def delete_report(
             detail="Report not found",
         )
 
-    # Validate the stored PDF path before deleting anything.
+    # Validate PDF path before modifying the database.
+    report_path = None
+
     if report.report_path:
         report_path = _resolve_report_pdf_path(
             report.report_path
         )
 
-        if report_path.is_file():
-            report_path.unlink()
-
-    # Delete the database record using both IDs.
+    # Delete database record first.
     deleted = db.delete_report(
         report_id,
         user_id=current_user.id,
@@ -222,6 +224,27 @@ def delete_report(
             status_code=404,
             detail="Report not found",
         )
+
+    # Delete PDF only after successful database deletion.
+    if report_path is not None:
+        try:
+            if report_path.is_file():
+                report_path.unlink()
+
+        except OSError as exc:
+            logger.exception(
+                "Report record %s was deleted, "
+                "but PDF cleanup failed",
+                report_id,
+            )
+
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Report record was deleted, "
+                    "but PDF cleanup failed"
+                ),
+            ) from exc
 
     return {
         "message": "Report deleted successfully",
