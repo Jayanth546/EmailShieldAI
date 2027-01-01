@@ -40,8 +40,11 @@ app = FastAPI(
 # Security Middleware
 # ============================================================
 
-app.add_middleware(SecurityHeadersMiddleware)
+# Starlette applies the last-registered middleware first.
+# Keep security headers outside request-size rejection responses.
+
 app.add_middleware(RequestSizeLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware)
 
 # ============================================================

@@ -1,6 +1,13 @@
+import asyncio
+
 from fastapi.testclient import TestClient
+from starlette.responses import JSONResponse
 
 from app.main import app
+from app.middleware.security import (
+    MAX_REQUEST_SIZE,
+    RequestSizeLimitMiddleware,
+)
 
 client = TestClient(app)
 
@@ -75,3 +82,137 @@ def test_security_headers_are_present():
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "no-referrer"
+
+
+def test_request_body_over_limit_is_rejected():
+    response = client.post(
+        "/health",
+        content=b"x" * (MAX_REQUEST_SIZE + 1),
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Request body is too large."
+
+    # Rejected responses must retain security headers.
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def run_streamed_asgi_request(chunks, headers=None):
+    """Exercise the middleware with manually streamed ASGI body chunks."""
+
+    async def execute():
+        incoming_messages = [
+            {
+                "type": "http.request",
+                "body": chunk,
+                "more_body": index < len(chunks) - 1,
+            }
+            for index, chunk in enumerate(chunks)
+        ]
+
+        async def receive():
+            if incoming_messages:
+                return incoming_messages.pop(0)
+
+            return {"type": "http.disconnect"}
+
+        sent_messages = []
+
+        async def send(message):
+            sent_messages.append(message)
+
+        async def downstream_app(scope, receive, send):
+            message = await receive()
+
+            response = JSONResponse(
+                status_code=200,
+                content={
+                    "body_size": len(message.get("body", b""))
+                },
+            )
+
+            await response(scope, receive, send)
+
+        scope = {
+            "type": "http",
+            "asgi": {
+                "version": "3.0",
+                "spec_version": "2.3",
+            },
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/test",
+            "raw_path": b"/test",
+            "query_string": b"",
+            "headers": headers or [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        }
+
+        middleware = RequestSizeLimitMiddleware(
+            downstream_app,
+            max_request_size=8,
+        )
+
+        await middleware(scope, receive, send)
+
+        return sent_messages
+
+    return asyncio.run(execute())
+
+
+def response_status(messages):
+    return next(
+        message["status"]
+        for message in messages
+        if message["type"] == "http.response.start"
+    )
+
+
+def test_streamed_body_without_content_length_is_counted():
+    messages = run_streamed_asgi_request(
+        chunks=[b"12345678", b"9"],
+    )
+
+    assert response_status(messages) == 413
+
+
+def test_streamed_body_within_limit_reaches_application():
+    messages = run_streamed_asgi_request(
+        chunks=[b"1234", b"5678"],
+    )
+
+    assert response_status(messages) == 200
+
+    body_message = next(
+        message
+        for message in messages
+        if message["type"] == "http.response.body"
+    )
+
+    assert b'"body_size":8' in body_message["body"]
+
+
+def test_duplicate_content_length_headers_are_rejected():
+    messages = run_streamed_asgi_request(
+        chunks=[],
+        headers=[
+            (b"content-length", b"1"),
+            (b"content-length", b"1"),
+        ],
+    )
+
+    assert response_status(messages) == 400
+
+
+def test_content_length_and_transfer_encoding_conflict_is_rejected():
+    messages = run_streamed_asgi_request(
+        chunks=[],
+        headers=[
+            (b"content-length", b"1"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+    )
+
+    assert response_status(messages) == 400

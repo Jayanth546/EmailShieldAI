@@ -69,35 +69,151 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 # Request size protection
 # ============================================================
 
-class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+class RequestSizeLimitMiddleware:
     """
-    Reject requests larger than MAX_REQUEST_SIZE.
+    Enforce a maximum HTTP request-body size.
+
+    Checks Content-Length when present and also counts incoming
+    ASGI request-body chunks, including streamed requests.
+
+    The body is buffered only after its size has been verified,
+    and is then replayed to the downstream application.
     """
 
-    async def dispatch(self, request: Request, call_next):
-        content_length = request.headers.get("content-length")
+    def __init__(self, app, max_request_size: int = MAX_REQUEST_SIZE):
+        self.app = app
+        self.max_request_size = max_request_size
 
-        if content_length:
+    async def _reject(
+        self,
+        scope,
+        receive,
+        send,
+        status_code: int,
+        detail: str,
+    ):
+        response = JSONResponse(
+            status_code=status_code,
+            content={"detail": detail},
+        )
+
+        await response(scope, receive, send)
+
+    async def __call__(self, scope, receive, send):
+        # Only process HTTP requests.
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = scope.get("headers", [])
+
+        content_lengths = [
+            value
+            for name, value in headers
+            if name.lower() == b"content-length"
+        ]
+
+        has_transfer_encoding = any(
+            name.lower() == b"transfer-encoding"
+            for name, _ in headers
+        )
+
+        # Reject ambiguous HTTP request framing.
+        if len(content_lengths) > 1 or (
+            content_lengths and has_transfer_encoding
+        ):
+            await self._reject(
+                scope,
+                receive,
+                send,
+                400,
+                "Invalid request framing headers.",
+            )
+            return
+
+        # Validate declared request size.
+        if content_lengths:
             try:
-                content_length = int(content_length)
-            except ValueError:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "detail": "Invalid Content-Length header."
-                    },
+                raw_length = content_lengths[0].decode("ascii").strip()
+
+                if not raw_length.isdecimal():
+                    raise ValueError("Invalid Content-Length")
+
+                declared_length = int(raw_length)
+
+            except (UnicodeDecodeError, ValueError):
+                await self._reject(
+                    scope,
+                    receive,
+                    send,
+                    400,
+                    "Invalid Content-Length header.",
                 )
+                return
 
-            if content_length > MAX_REQUEST_SIZE:
-                return JSONResponse(
-                    status_code=413,
-                    content={
-                        "detail": "Request body is too large."
-                    },
+            if declared_length > self.max_request_size:
+                await self._reject(
+                    scope,
+                    receive,
+                    send,
+                    413,
+                    "Request body is too large.",
                 )
+                return
 
-        return await call_next(request)
+        # Read and count actual request-body chunks.
+        body = bytearray()
 
+        while True:
+            message = await receive()
+
+            if message["type"] == "http.disconnect":
+                return
+
+            if message["type"] != "http.request":
+                continue
+
+            chunk = message.get("body", b"")
+
+            # Check before extending the buffer.
+            if len(body) + len(chunk) > self.max_request_size:
+                await self._reject(
+                    scope,
+                    receive,
+                    send,
+                    413,
+                    "Request body is too large.",
+                )
+                return
+
+            body.extend(chunk)
+
+            if not message.get("more_body", False):
+                break
+
+        # Replay the verified body to the downstream application.
+        buffered_body = bytes(body)
+        body_replayed = False
+
+        async def replay_receive():
+            nonlocal body_replayed
+
+            if not body_replayed:
+                body_replayed = True
+
+                return {
+                    "type": "http.request",
+                    "body": buffered_body,
+                    "more_body": False,
+                }
+
+            return await receive()
+
+        await self.app(
+            scope,
+            replay_receive,
+            send,
+        )
 
 # ============================================================
 # Security headers
