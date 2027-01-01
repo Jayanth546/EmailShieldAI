@@ -29,6 +29,9 @@ def get_current_user(
             token,
             JWT_SECRET_KEY,
             algorithms=[ALGORITHM],
+            options={
+                "require": ["exp", "sub"],
+            },
         )
 
         user_id = payload.get("sub")
@@ -39,7 +42,7 @@ def get_current_user(
         try:
             user_id = int(user_id)
         except (TypeError, ValueError):
-            raise credentials_exception
+            raise credentials_exception from None
 
     except InvalidTokenError:
         raise credentials_exception
@@ -50,4 +53,3 @@ def get_current_user(
         raise credentials_exception
 
     return user
-
