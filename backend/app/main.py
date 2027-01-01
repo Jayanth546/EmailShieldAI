@@ -11,6 +11,7 @@ from app.api.report_routes import router as report_router
 from app.api.routes import router as main_router
 from app.config import (
     ALLOWED_HOSTS,
+    APP_ENV,
     CORS_ALLOWED_ORIGINS,
     validate_settings,
 )
@@ -29,63 +30,74 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(
-    title="EmailShield AI",
-    version="1.0",
-    lifespan=lifespan,
-)
+def create_app(app_env: str = APP_ENV) -> FastAPI:
+    """Create the application with environment-specific documentation."""
+
+    documentation_enabled = app_env != "production"
+
+    application = FastAPI(
+        title="EmailShield AI",
+        version="1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if documentation_enabled else None,
+        redoc_url="/redoc" if documentation_enabled else None,
+        openapi_url="/openapi.json" if documentation_enabled else None,
+    )
+
+    # ========================================================
+    # SECURITY MIDDLEWARE
+    # ========================================================
+
+    # Starlette applies the last-registered middleware first.
+    # Keep security headers outside request-size rejection responses.
+
+    application.add_middleware(RequestSizeLimitMiddleware)
+    application.add_middleware(SecurityHeadersMiddleware)
+    application.add_middleware(RateLimitMiddleware)
+
+    # ========================================================
+    # CORS AND HOST HEADER PROTECTION
+    # ========================================================
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ALLOWED_ORIGINS,
+        allow_credentials=False,
+        allow_methods=[
+            "GET",
+            "POST",
+            "DELETE",
+        ],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+        ],
+        expose_headers=[
+            "Content-Disposition",
+        ],
+    )
+
+    application.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=ALLOWED_HOSTS,
+    )
+
+    # ========================================================
+    # API ROUTERS
+    # ========================================================
+
+    application.include_router(main_router)
+    application.include_router(auth_router)
+    application.include_router(analysis_router)
+    application.include_router(report_router)
+
+    application.include_router(
+        gmail_router,
+        prefix="/gmail",
+        tags=["Gmail"],
+    )
+
+    return application
 
 
-# ============================================================
-# Security Middleware
-# ============================================================
-
-# Starlette applies the last-registered middleware first.
-# Keep security headers outside request-size rejection responses.
-
-app.add_middleware(RequestSizeLimitMiddleware)
-app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RateLimitMiddleware)
-
-# ============================================================
-# CORS AND HOST HEADER PROTECTION
-# ============================================================
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=CORS_ALLOWED_ORIGINS,
-    allow_credentials=False,
-    allow_methods=[
-        "GET",
-        "POST",
-        "DELETE",
-    ],
-    allow_headers=[
-        "Authorization",
-        "Content-Type",
-    ],
-    expose_headers=[
-        "Content-Disposition",
-    ],
-)
-
-app.add_middleware(
-    TrustedHostMiddleware,
-    allowed_hosts=ALLOWED_HOSTS,
-)
-
-# ============================================================
-# API Routers
-# ============================================================
-
-app.include_router(main_router)
-app.include_router(auth_router)
-app.include_router(analysis_router)
-app.include_router(report_router)
-
-# Gmail integration
-app.include_router(
-    gmail_router,
-    prefix="/gmail",
-    tags=["Gmail"],
-)
+app = create_app()
