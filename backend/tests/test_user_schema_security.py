@@ -71,3 +71,28 @@ def test_registration_strips_username_whitespace():
 def test_registration_rejects_whitespace_only_username():
     with pytest.raises(ValidationError):
         create_registration(username="     ")
+
+
+def test_login_accepts_password_longer_than_registration_limit():
+    user = UserLogin(
+        username="existing_user",
+        password="A" * 256,
+    )
+
+    assert len(user.password) == 256
+
+
+def test_login_rejects_username_longer_than_100_characters():
+    with pytest.raises(ValidationError):
+        UserLogin(
+            username="a" * 101,
+            password="Password123!",
+        )
+
+
+def test_login_rejects_password_longer_than_1024_characters():
+    with pytest.raises(ValidationError):
+        UserLogin(
+            username="existing_user",
+            password="A" * 1025,
+        )

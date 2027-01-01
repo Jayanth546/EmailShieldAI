@@ -101,7 +101,7 @@ async def login_user(request: Request):
         try:
             payload = await request.json()
 
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise HTTPException(
                 status_code=422,
                 detail="Invalid JSON request body",
@@ -136,6 +136,13 @@ async def login_user(request: Request):
         raise HTTPException(
             status_code=422,
             detail="Username and password are required",
+        )
+
+    # Enforce limits for both JSON and form login.
+    if len(username) > 100 or len(password) > 1024:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid login request",
         )
 
     # --------------------------------------------------------

@@ -186,6 +186,30 @@ def test_login_unknown_user():
     assert response.json()["detail"] == "Invalid username or password"
 
 
+def test_form_login_rejects_oversized_username():
+    response = client.post(
+        "/auth/login",
+        data={
+            "username": "a" * 101,
+            "password": "Password123!",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_form_login_rejects_oversized_password():
+    response = client.post(
+        "/auth/login",
+        data={
+            "username": "existing_user",
+            "password": "A" * 1025,
+        },
+    )
+
+    assert response.status_code == 422
+
+
 # ============================================================
 # AUTHENTICATION SECURITY TESTS
 # ============================================================
