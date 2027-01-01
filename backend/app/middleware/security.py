@@ -1,5 +1,5 @@
 import time
-from collections import defaultdict, deque
+from collections import deque
 from threading import Lock
 from typing import ClassVar
 
@@ -16,6 +16,9 @@ MAX_REQUEST_SIZE = 1 * 1024 * 1024  # 1 MB
 RATE_LIMIT_WINDOW = 60  # seconds
 RATE_LIMIT_REQUESTS = 120
 
+MAX_TRACKED_CLIENTS = 10000
+RATE_LIMIT_CLEANUP_INTERVAL = 5
+
 LOGIN_FAILURE_WINDOW = 60  # seconds
 LOGIN_FAILURE_LIMIT = 5
 
@@ -26,34 +29,113 @@ LOGIN_FAILURE_LIMIT = 5
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
-    Basic in-memory rate limiter.
+    In-memory rate limiter with bounded client tracking.
 
-    Limits requests by client IP.
+    Limits requests by client IP and removes expired entries.
 
-    Suitable for a single-process development/small deployment.
-    For multiple workers or servers, use a shared store such as Redis.
+    Suitable for a single-process deployment.
+    Multi-worker or multi-instance deployments require
+    shared rate-limit storage such as Redis.
     """
 
-    def __init__(self, app):
+    def __init__(
+        self,
+        app,
+        max_tracked_clients: int = MAX_TRACKED_CLIENTS,
+    ):
         super().__init__(app)
-        self.requests = defaultdict(deque)
+
+        if max_tracked_clients <= 0:
+            raise ValueError(
+                "max_tracked_clients must be greater than zero."
+            )
+
+        self.requests: dict[str, deque] = {}
+        self.max_tracked_clients = max_tracked_clients
+        self._last_global_cleanup = 0.0
+
+    def _prune_client(
+        self,
+        client_ip: str,
+        window_start: float,
+    ):
+        request_times = self.requests.get(client_ip)
+
+        if request_times is None:
+            return None
+
+        while (
+            request_times
+            and request_times[0] < window_start
+        ):
+            request_times.popleft()
+
+        if not request_times:
+            self.requests.pop(client_ip, None)
+            return None
+
+        return request_times
+
+    def _prune_expired_clients(
+        self,
+        window_start: float,
+    ) -> None:
+        for client_ip in list(self.requests):
+            self._prune_client(
+                client_ip,
+                window_start,
+            )
 
     async def dispatch(self, request: Request, call_next):
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = (
+            request.client.host
+            if request.client
+            else "unknown"
+        )
 
         now = time.monotonic()
         window_start = now - RATE_LIMIT_WINDOW
 
-        request_times = self.requests[client_ip]
+        request_times = self._prune_client(
+            client_ip,
+            window_start,
+        )
 
-        while request_times and request_times[0] < window_start:
-            request_times.popleft()
+        if request_times is None:
+            # When full, periodically remove expired IP entries.
+            if len(self.requests) >= self.max_tracked_clients and (
+                now - self._last_global_cleanup
+                >= RATE_LIMIT_CLEANUP_INTERVAL
+            ):
+                self._prune_expired_clients(window_start)
+                self._last_global_cleanup = now
+
+            # Do not allocate memory beyond the configured limit.
+            if len(self.requests) >= self.max_tracked_clients:
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": (
+                            "Rate limiter capacity reached. "
+                            "Please retry later."
+                        )
+                    },
+                    headers={
+                        "Retry-After": str(RATE_LIMIT_WINDOW),
+                    },
+                )
+
+            request_times = deque()
+            self.requests[client_ip] = request_times
 
         if len(request_times) >= RATE_LIMIT_REQUESTS:
             return JSONResponse(
                 status_code=429,
                 content={
-                    "detail": "Too many requests. Please try again later."
+                    "detail": (
+                        "Too many requests. "
+                        "Please try again later."
+                    )
                 },
                 headers={
                     "Retry-After": str(RATE_LIMIT_WINDOW),
@@ -63,7 +145,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         request_times.append(now)
 
         return await call_next(request)
-
 
 # ============================================================
 # Request size protection

@@ -1,11 +1,14 @@
 import asyncio
 
 from fastapi.testclient import TestClient
-from starlette.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from app.main import app
 from app.middleware.security import (
     MAX_REQUEST_SIZE,
+    RATE_LIMIT_WINDOW,
+    RateLimitMiddleware,
     RequestSizeLimitMiddleware,
 )
 
@@ -216,3 +219,106 @@ def test_content_length_and_transfer_encoding_conflict_is_rejected():
     )
 
     assert response_status(messages) == 400
+
+
+def run_rate_limit_request(middleware, client_ip):
+    """Send a request through the rate limiter."""
+
+    async def execute():
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/health",
+            "raw_path": b"/health",
+            "query_string": b"",
+            "headers": [],
+            "client": (client_ip, 12345),
+            "server": ("testserver", 80),
+        }
+
+        request = Request(scope)
+
+        async def call_next(_request):
+            return Response(status_code=200)
+
+        return await middleware.dispatch(
+            request,
+            call_next,
+        )
+
+    return asyncio.run(execute())
+
+
+def test_rate_limiter_bounds_tracked_clients():
+    middleware = RateLimitMiddleware(
+        app,
+        max_tracked_clients=2,
+    )
+
+    first = run_rate_limit_request(
+        middleware,
+        "192.0.2.1",
+    )
+
+    second = run_rate_limit_request(
+        middleware,
+        "192.0.2.2",
+    )
+
+    third = run_rate_limit_request(
+        middleware,
+        "192.0.2.3",
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert third.status_code == 429
+
+    assert len(middleware.requests) == 2
+
+
+def test_rate_limiter_removes_expired_client_entries(
+    monkeypatch,
+):
+    import app.middleware.security as security_module
+
+    clock = [100.0]
+
+    monkeypatch.setattr(
+        security_module.time,
+        "monotonic",
+        lambda: clock[0],
+    )
+
+    middleware = RateLimitMiddleware(
+        app,
+        max_tracked_clients=2,
+    )
+
+    run_rate_limit_request(
+        middleware,
+        "192.0.2.10",
+    )
+
+    run_rate_limit_request(
+        middleware,
+        "192.0.2.11",
+    )
+
+    assert len(middleware.requests) == 2
+
+    # Advance beyond the rate-limit window.
+    clock[0] += RATE_LIMIT_WINDOW + 1
+
+    response = run_rate_limit_request(
+        middleware,
+        "192.0.2.12",
+    )
+
+    assert response.status_code == 200
+    assert len(middleware.requests) == 1
+
+    assert "192.0.2.12" in middleware.requests
