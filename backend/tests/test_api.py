@@ -428,6 +428,87 @@ def test_invalid_report_id():
     assert response.status_code == 422
 
 
+def test_user_can_delete_own_report():
+    _user, token = register_and_login()
+
+    headers = {
+        "Authorization": f"Bearer {token}"
+    }
+
+    analysis_response = client.post(
+        "/analyze",
+        headers=headers,
+        json=phishing_email(),
+    )
+
+    assert analysis_response.status_code == 200
+
+    report_id = analysis_response.json()["report_id"]
+
+    response = client.delete(
+        f"/reports/{report_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == (
+        "Report deleted successfully"
+    )
+
+    get_response = client.get(
+        f"/reports/{report_id}",
+        headers=headers,
+    )
+
+    assert get_response.status_code == 404
+
+
+def test_user_cannot_delete_another_users_report():
+    # User A creates a report.
+    _user_a, token_a = register_and_login()
+
+    headers_a = {
+        "Authorization": f"Bearer {token_a}"
+    }
+
+    analysis_response = client.post(
+        "/analyze",
+        headers=headers_a,
+        json=phishing_email(),
+    )
+
+    assert analysis_response.status_code == 200
+
+    report_id = analysis_response.json()["report_id"]
+
+    # User B creates a separate account.
+    _user_b, token_b = register_and_login()
+
+    headers_b = {
+        "Authorization": f"Bearer {token_b}"
+    }
+
+    # User B attempts to delete User A's report.
+    response = client.delete(
+        f"/reports/{report_id}",
+        headers=headers_b,
+    )
+
+    assert response.status_code == 403
+
+    assert response.json()["detail"] == (
+        "You do not have permission to delete this report"
+    )
+
+    # Confirm User A's report still exists.
+    owner_response = client.get(
+        f"/reports/{report_id}",
+        headers=headers_a,
+    )
+
+    assert owner_response.status_code == 200
+
+
 # ============================================================
 # AUTHORIZATION / IDOR SECURITY TEST
 # ============================================================

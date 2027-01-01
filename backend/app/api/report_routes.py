@@ -175,7 +175,10 @@ def delete_report(
             report_path.unlink()
 
     # Delete database record
-    deleted = db.delete_report(report_id)
+    deleted = db.delete_report(
+        report_id,
+        user_id=current_user.id,
+    )
 
     if not deleted:
         raise HTTPException(
