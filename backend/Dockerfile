@@ -5,6 +5,11 @@ WORKDIR /app
 # Update Debian packages to security-fixed versions
 RUN apt-get update && \
     apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+        git \
+        build-essential \
+        libjpeg-dev \
+        zlib1g-dev && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

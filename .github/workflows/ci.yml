@@ -24,6 +24,11 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install Pillow build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential git libjpeg-dev zlib1g-dev
+
       - name: Install dependencies
         working-directory: backend
         run: |
