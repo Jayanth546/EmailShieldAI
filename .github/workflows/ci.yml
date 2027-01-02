@@ -102,6 +102,7 @@ jobs:
         uses: aquasecurity/trivy-action@master
         with:
           image-ref: emailshieldai:${{ github.sha }}
+          trivyignores: .trivyignore.yaml
           scanners: vuln
           severity: LOW,MEDIUM,HIGH,CRITICAL
           ignore-unfixed: true
