@@ -1,6 +1,7 @@
 import base64
 import re
 from html.parser import HTMLParser
+from typing import ClassVar
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -30,7 +31,7 @@ MAX_ENCODED_BODY_BYTES = (
 class EmailHTMLExtractor(HTMLParser):
     """Extract readable email text and HTTP(S) destinations."""
 
-    IGNORED_CONTENT_TAGS = {
+    IGNORED_CONTENT_TAGS: ClassVar[set[str]] = {
         "head",
         "style",
         "script",

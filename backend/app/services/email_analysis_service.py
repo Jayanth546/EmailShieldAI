@@ -14,7 +14,6 @@ from app.services.risk_engine import RiskEngine
 from app.utils.pdf_generator import PDFGenerator
 from ml.prediction.spam_predictor import SpamPredictor
 
-
 logger = logging.getLogger(__name__)
 
 

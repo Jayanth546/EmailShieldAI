@@ -1,5 +1,5 @@
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 
 from app.database.database import SessionLocal
 from app.models.email_account import EmailAccount

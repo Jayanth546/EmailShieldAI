@@ -4,7 +4,6 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "sqlite:///emailshield.db",
