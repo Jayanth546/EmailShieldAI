@@ -28,17 +28,38 @@ MAX_ENCODED_BODY_BYTES = (
 # ============================================================
 
 class EmailHTMLExtractor(HTMLParser):
-    """Extract readable text and HTTP(S) destinations from HTML email."""
+    """Extract readable email text and HTTP(S) destinations."""
+
+    IGNORED_CONTENT_TAGS = {
+        "head",
+        "style",
+        "script",
+        "noscript",
+        "template",
+    }
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.text_parts = []
         self.urls = []
+        self._ignored_tag_stack = []
 
     def handle_starttag(self, tag, attrs):
-        if tag.lower() in {"a", "area"}:
+        tag = tag.lower()
+
+        # Ignore content inside non-visible or executable HTML sections.
+        if tag in self.IGNORED_CONTENT_TAGS:
+            self._ignored_tag_stack.append(tag)
+            return
+
+        # Do not collect links from ignored sections.
+        if self._ignored_tag_stack:
+            return
+
+        # Extract HTTP(S) destinations from links.
+        if tag in {"a", "area"}:
             attributes = dict(attrs)
-            href = attributes.get("href", "")
+            href = (attributes.get("href") or "").strip()
 
             if (
                 href.lower().startswith(("http://", "https://"))
@@ -46,15 +67,35 @@ class EmailHTMLExtractor(HTMLParser):
             ):
                 self.urls.append(href)
 
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+
+        # Remove the matching ignored section from the stack.
+        for index in range(len(self._ignored_tag_stack) - 1, -1, -1):
+            if self._ignored_tag_stack[index] == tag:
+                del self._ignored_tag_stack[index:]
+                break
+
     def handle_data(self, data):
-        if data.strip():
+        # Keep only readable content outside ignored sections.
+        if not self._ignored_tag_stack and data.strip():
             self.text_parts.append(data.strip())
 
     def get_text(self):
+        raw_text = " ".join(self.text_parts)
+
+        # Remove standalone zero-width non-joiners used as email padding.
+        # Preserve ZWNJ characters embedded inside words.
+        raw_text = re.sub(
+            r"(?<!\S)\u200c(?!\S)",
+            "",
+            raw_text,
+        )
+
         return re.sub(
             r"\s+",
             " ",
-            " ".join(self.text_parts),
+            raw_text,
         ).strip()
 
 

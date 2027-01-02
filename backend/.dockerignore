@@ -15,3 +15,15 @@ test_*.py
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Local backups and archives
+*.bak
+*.bak.*
+*.backup
+*.tar
+*.tar.gz
+
+# Local application data
+data/
+reports/
+backups/

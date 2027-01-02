@@ -14,13 +14,16 @@ services:
       DATABASE_URL: sqlite:////app/data/emailshield.db
 
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8010:8000"
 
     volumes:
       - emailshield_data:/app/data
       - emailshield_reports:/app/reports
 
     restart: unless-stopped
+    mem_limit: 3g
+    cpus: 2.0
+    pids_limit: 256
 
     read_only: true
 
@@ -30,8 +33,16 @@ services:
     cap_drop:
       - ALL
 
+    init: true
+
     tmpfs:
-      - /tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   emailshield_data:

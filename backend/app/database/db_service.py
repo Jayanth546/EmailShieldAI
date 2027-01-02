@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import update
 
 from app.database.database import SessionLocal
@@ -17,25 +18,168 @@ class DatabaseService:
     # EMAIL REPORTS
     # ============================================================
 
-    def save_report(self, user_id, email, result, report_path):
+    def get_gmail_report(
+        self,
+        user_id,
+        gmail_account_email,
+        gmail_message_id,
+        rfc_message_id=None,
+        sender=None,
+    ):
         db = SessionLocal()
 
         try:
-            report = EmailReport(
-                user_id=user_id,
-                sender=email.get("from", ""),
-                message_id=email.get("message_id"),
-                body=email.get("body", ""),
-                risk_level=result["risk_level"],
-                total_score=result["total_score"],
-                report_path=report_path,
+            account_email = gmail_account_email.strip().lower()
+
+            # First look for an exact Gmail identity match.
+            report = (
+                db.query(EmailReport)
+                .filter(
+                    EmailReport.user_id == user_id,
+                    EmailReport.gmail_account_email == account_email,
+                    EmailReport.gmail_message_id == gmail_message_id,
+                )
+                .first()
             )
 
-            db.add(report)
+            # Backfill an older report only when the user has one
+            # connected email account. This avoids assigning a
+            # historical report to the wrong mailbox.
+            if report is None and rfc_message_id and sender:
+                account_count = (
+                    db.query(EmailAccount)
+                    .filter(EmailAccount.user_id == user_id)
+                    .count()
+                )
+
+                if account_count == 1:
+                    legacy_report = (
+                        db.query(EmailReport)
+                        .filter(
+                            EmailReport.user_id == user_id,
+                            EmailReport.message_id == rfc_message_id,
+                            EmailReport.sender == sender,
+                            EmailReport.gmail_message_id.is_(None),
+                        )
+                        .order_by(EmailReport.id.asc())
+                        .first()
+                    )
+
+                    if legacy_report:
+                        legacy_report.gmail_message_id = gmail_message_id
+                        legacy_report.gmail_account_email = account_email
+
+                        db.commit()
+                        db.refresh(legacy_report)
+
+                        report = legacy_report
+
+            if report is None:
+                return None
+
+            return {
+                "id": report.id,
+                "analysis_json": report.analysis_json,
+            }
+
+        finally:
+            db.close()
+
+    def save_report(
+        self,
+        user_id,
+        email,
+        result,
+        report_path,
+        gmail_message_id=None,
+        gmail_account_email=None,
+        analysis_json=None,
+    ):
+        db = SessionLocal()
+
+        account_email = (
+            gmail_account_email.strip().lower()
+            if gmail_account_email
+            else None
+        )
+
+        previous_report_path = None
+
+        try:
+            report = None
+
+            if gmail_message_id and account_email:
+                report = (
+                    db.query(EmailReport)
+                    .filter(
+                        EmailReport.user_id == user_id,
+                        EmailReport.gmail_account_email == account_email,
+                        EmailReport.gmail_message_id == gmail_message_id,
+                    )
+                    .first()
+                )
+
+            if report is None:
+                report = EmailReport(
+                    user_id=user_id,
+                    sender=email.get("from", ""),
+                    message_id=email.get("message_id"),
+                    gmail_message_id=gmail_message_id,
+                    gmail_account_email=account_email,
+                    body=email.get("body", ""),
+                    risk_level=result["risk_level"],
+                    total_score=result["total_score"],
+                    report_path=report_path,
+                    analysis_json=analysis_json,
+                )
+                db.add(report)
+
+            else:
+                previous_report_path = report.report_path
+
+                report.sender = email.get("from", "")
+                report.message_id = email.get("message_id")
+                report.body = email.get("body", "")
+                report.risk_level = result["risk_level"]
+                report.total_score = result["total_score"]
+                report.report_path = report_path
+                report.analysis_json = analysis_json
+
             db.commit()
             db.refresh(report)
 
-            return report.id
+            if previous_report_path == report_path:
+                previous_report_path = None
+
+            return {
+                "id": report.id,
+                "report_path": report.report_path,
+                "previous_report_path": previous_report_path,
+            }
+
+        except IntegrityError:
+            db.rollback()
+
+            # Another request may have saved this Gmail message first.
+            if gmail_message_id and account_email:
+                existing = (
+                    db.query(EmailReport)
+                    .filter(
+                        EmailReport.user_id == user_id,
+                        EmailReport.gmail_account_email == account_email,
+                        EmailReport.gmail_message_id == gmail_message_id,
+                    )
+                    .first()
+                )
+
+                if existing:
+                    return {
+                        "id": existing.id,
+                        "report_path": existing.report_path,
+                        "previous_report_path": None,
+                    }
+
+            raise
 
         finally:
             db.close()

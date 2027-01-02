@@ -92,3 +92,8 @@ frontend.zip
 # Root npm lockfile (frontend lockfile is retained)
 
 /package-lock.json
+
+# Local source-code backups
+*.bak
+*.bak.*
+*.backup
